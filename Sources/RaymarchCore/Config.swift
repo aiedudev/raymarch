@@ -401,6 +401,8 @@ public struct Config {
     "wifi:join" = "wifi"
     "downloads:show_last" = "arrow.down.doc"
     "downloads:show_last_media" = "photo.on.rectangle"
+    "snippets:search" = "text.badge.plus"
+    "snippets:create" = "square.and.pencil"
 
     # Extensions: optional features, each under [extensions.<name>] and off unless enabled = true.
     # Their commands are listed with the others as "<extension>:<command>", e.g. "keepassxc:search",
@@ -445,6 +447,16 @@ public struct Config {
     # When false, or without permission, the entry is only copied.
     paste = true
     placeholder = "search clipboard"
+
+    # Snippets: snippets:search browses and pastes text snippets; snippets:create opens the in-panel editor.
+    # Snippets are stored in ~/.config/raymarch/snippets.toml (editable in Vim with live reload).
+    # Dynamic placeholders: {date format="yyyy-MM-dd"}, {time}, {datetime}, {day}, {uuid}, {clipboard}, {cursor}.
+    [extensions.snippets]
+    enabled = true
+    expand = true            # auto-expand keywords globally as you type (needs Accessibility permission)
+    restore_clipboard = true # restore the previous clipboard after expanding a keyword
+    file = ""                # empty = ~/.config/raymarch/snippets.toml
+    placeholder = "search snippets"
 
     # Dictionary: dictionary:search looks up what you type, or the selected word, in the macOS dictionaries.
     # Names are as shown in Dictionary.app's settings; part of a name is enough.

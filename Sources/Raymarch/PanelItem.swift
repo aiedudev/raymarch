@@ -78,6 +78,8 @@ struct PanelItem {
     var setAlias: (() -> Void)? = nil
     /// What the copy keybind (⌘C) does, and its name in the footer: copies what Enter pastes, with no paste.
     var copy: (title: String, run: () -> Void)? = nil
+    /// Extra mode-specific entries appended to the Actions menu (⌘K).
+    var extraActions: [(title: String, keys: [String], run: () -> Void)] = []
     let action: () -> Void
 }
 
@@ -142,4 +144,8 @@ struct PanelMode {
     var detailOnly = false
     /// The typed text is a secret, e.g. a master password: the field shows dots.
     var secret = false
+    /// Optional full-panel custom view (replaces the search bar, list, and detail pane).
+    var customView: ((Config.Appearance, NSFont) -> NSView)? = nil
+    /// Optional keyDown handler while `customView` is active; return true to consume the event.
+    var handleKey: ((NSEvent) -> Bool)? = nil
 }

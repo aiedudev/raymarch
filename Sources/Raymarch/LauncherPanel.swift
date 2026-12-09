@@ -86,6 +86,32 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
     /// Sits behind the selected row. Moving the selection moves this and draws nothing.
     private let selectionView = NSView()
     private let detailView = DetailView()
+    private var customView: NSView?
+
+    private func mountCustomView() {
+        customView?.removeFromSuperview()
+        customView = nil
+        if let make = mode.customView, let root = contentView {
+            let v = make(config.appearance, font)
+            v.frame = NSRect(x: 0, y: 0, width: config.appearance.width, height: config.appearance.height)
+            root.addSubview(v)
+            customView = v
+        }
+        let isCustom = customView != nil
+        field.isHidden = isCustom || mode.secret
+        secretField.isHidden = isCustom || !mode.secret
+        if isCustom {
+            placeholder.isHidden = true
+            footer.isHidden = true
+            selectionView.isHidden = true
+            for r in rows { r.isHidden = true }
+            detailView.show(nil)
+            eye.isHidden = true
+        } else {
+            footer.isHidden = !config.appearance.footer
+            eye.isHidden = !config.appearance.eye
+        }
+    }
     private var results = PanelResults.empty
     /// The search text as last searched for. Asking the field for it makes it check with its editor each
     /// time, so everything but the search itself reads this.
@@ -692,6 +718,13 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
                 [unowned self] in copySelected()
             })
         }
+        for extra in item.extraActions {
+            entries.append(MenuEntry(title: extra.title, keys: extra.keys, inFooter: false) {
+                [unowned self] in
+                overlay = .none
+                extra.run()
+            })
+        }
         if let uninstall = item.uninstall {
             entries.append(MenuEntry(title: "Uninstall", keys: config.keybinds.uninstall.first?.symbols ?? [], inFooter: false) {
                 [unowned self] in
@@ -787,6 +820,7 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
         guard !isVisible else { return }
         self.mode = mode
         chooseInput()
+        mountCustomView()
         setPlaceholder()
         if self.query != query || input.stringValue != query { input.stringValue = query }
         self.query = query
@@ -807,6 +841,7 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
     func preview(_ mode: PanelMode, query: String = "", actions: Bool = false, record: Bool = false) {
         self.mode = mode
         chooseInput()
+        mountCustomView()
         setPlaceholder()
         input.stringValue = query
         self.query = query
@@ -877,9 +912,17 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
         let typed = !query.isEmpty
         if placeholder.isHidden != typed { placeholder.isHidden = typed }
         // An expanded launcher keeps its full height so it doesn't jump while typing.
-        let height = config.search.expanded || mode.showsDetail ? a.height
+        let height = config.search.expanded || mode.showsDetail || customView != nil ? a.height
             : headerHeight + (shown > 0 ? Double(shown) * a.rowHeight + a.padding : 0) + footerHeight
-        layoutFooter(height: height)
+        if let customView {
+            customView.frame = NSRect(x: 0, y: 0, width: a.width, height: height)
+        }
+        if customView != nil {
+            footer.isHidden = true
+            placeholder.isHidden = true
+        } else {
+            layoutFooter(height: height)
+        }
         layoutMenu(height: height)
 
         // Keep the top edge fixed while the panel grows and shrinks.
@@ -1080,6 +1123,7 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
     func present(_ mode: PanelMode, query: String = "", selectQuery: Bool = true) {
         self.mode = mode
         chooseInput()
+        mountCustomView()
         setPlaceholder()
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         // A panel got ready while hidden already has this text, and its editor is left alone.
@@ -1124,10 +1168,14 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
                 NSLog("raymarch: frontmost after opening: \(front?.localizedName ?? "none")")
             }
         }
-        makeFirstResponder(input)
-        if selectQuery { input.currentEditor()?.selectAll(nil) }
-        else { (input.currentEditor() as? NSTextView)?.selectedRange = NSRange(location: (query as NSString).length, length: 0) }
-        (input.currentEditor() as? NSTextView)?.insertionPointColor = NSColor(config.appearance.foreground)
+        if let editor = customView as? SnippetEditorView {
+            editor.focusInitialField()
+        } else {
+            makeFirstResponder(input)
+            if selectQuery { input.currentEditor()?.selectAll(nil) }
+            else { (input.currentEditor() as? NSTextView)?.selectedRange = NSRange(location: (query as NSString).length, length: 0) }
+            (input.currentEditor() as? NSTextView)?.insertionPointColor = NSColor(config.appearance.foreground)
+        }
         if keyMonitor == nil {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
                 guard let self else { return e }
@@ -1215,6 +1263,10 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
 
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard isKeyWindow else { return event }
+        if customView != nil {
+            if mode.handleKey?(event) == true { return nil }
+            return event
+        }
         let combo = KeyCombo(keyCode: event.keyCode, modifiers: Modifiers(event.modifierFlags))
         let k = config.keybinds
         switch overlay {
