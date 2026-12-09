@@ -129,13 +129,13 @@ final class DetailView: FlippedView {
             text.maximumNumberOfLines = max(1, Int(area.height / lineH))
             let fit = text.sizeThatFits(NSSize(width: area.width, height: .greatestFiniteMagnitude))
             text.frame = NSRect(x: area.minX, y: area.minY, width: area.width, height: min(area.height, ceil(fit.height)))
-        case .image(let url):
+        case .image(let url, let decrypt):
             termGroup = nil
             text.isHidden = true
             terminal.isHidden = true
             image.isHidden = false
             image.frame = area
-            showImage(url, id: detail.id, in: area.size)
+            showImage(url, decrypt: decrypt, id: detail.id, in: area.size)
         }
     }
 
@@ -148,13 +148,13 @@ final class DetailView: FlippedView {
 
     /// Shows the image file, no larger than `area`. Reading a large image takes 100 ms, so it is read off
     /// the main thread, at the size it shows and no larger; the pane is empty until then.
-    private func showImage(_ url: URL, id: String, in area: NSSize) {
+    private func showImage(_ url: URL, decrypt: (@Sendable (Data) -> Data?)?, id: String, in area: NSSize) {
         let scale = window?.backingScaleFactor ?? 2
         let key = "\(url.path) \(Int(area.width))x\(Int(area.height))@\(scale)" as NSString
         if let hit = Self.previews.object(forKey: key) { image.image = hit; return }
         image.image = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let (pixels, size) = DetailView.preview(url, fitting: area, scale: scale) else { return }
+            guard let (pixels, size) = DetailView.preview(url, decrypt: decrypt, fitting: area, scale: scale) else { return }
             DispatchQueue.main.async { [weak self] in
                 let made = NSImage(cgImage: pixels, size: size)
                 DetailView.previews.setObject(made, forKey: key)
@@ -166,8 +166,16 @@ final class DetailView: FlippedView {
 
     /// The image's pixels for a preview in `area`, and the size in points to show them at: the image's
     /// own size (a Retina screenshot is half its pixels), made smaller to fit, never larger.
-    nonisolated private static func preview(_ url: URL, fitting area: NSSize, scale: CGFloat) -> (CGImage, NSSize)? {
-        guard area.width > 0, area.height > 0, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+    nonisolated private static func preview(_ url: URL, decrypt: (@Sendable (Data) -> Data?)?, fitting area: NSSize, scale: CGFloat) -> (CGImage, NSSize)? {
+        guard area.width > 0, area.height > 0 else { return nil }
+        let source: CGImageSource?
+        if let decrypt {
+            guard let raw = try? Data(contentsOf: url), let plain = decrypt(raw) else { return nil }
+            source = CGImageSourceCreateWithData(plain as CFData, nil)
+        } else {
+            source = CGImageSourceCreateWithURL(url as CFURL, nil)
+        }
+        guard let source,
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               var w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               var h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, w > 0, h > 0 else { return nil }

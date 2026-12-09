@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import RaymarchCore
@@ -162,6 +163,52 @@ import Testing
         try h.save(to: url)
         #expect(try ClipboardHistory.load(from: url, limit: 5).entries.map(\.text) == ["two", "one"])
         #expect(try ClipboardHistory.load(from: url, limit: 1).entries.map(\.text) == ["two"])
+    }
+
+    @Test func encryptedRoundTripAndWrongKey() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("raymarch-enc-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let key = SymmetricKey(size: .bits256)
+        let wrongKey = SymmetricKey(size: .bits256)
+        var h = ClipboardHistory(limit: 5)
+        h.add("super-secret-api-token")
+        h.add("second-item")
+        try h.save(to: url, key: key)
+
+        let raw = try Data(contentsOf: url)
+        #expect(ClipboardHistory.isEncrypted(raw))
+        #expect(String(data: raw, encoding: .utf8)?.contains("super-secret-api-token") != true)
+
+        let loaded = try ClipboardHistory.load(from: url, limit: 5, key: key)
+        #expect(loaded.entries.map(\.text) == ["second-item", "super-secret-api-token"])
+
+        #expect(throws: Error.self) { _ = try ClipboardHistory.load(from: url, limit: 5, key: nil) }
+        #expect(throws: Error.self) { _ = try ClipboardHistory.load(from: url, limit: 5, key: wrongKey) }
+    }
+
+    @Test func migratesLegacyPlaintextToEncrypted() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("raymarch-mig-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let key = SymmetricKey(size: .bits256)
+        var h = ClipboardHistory(limit: 5)
+        h.add("legacy-secret")
+        try h.save(to: url)
+        #expect(!ClipboardHistory.isEncrypted(try Data(contentsOf: url)))
+
+        let loaded = try ClipboardHistory.load(from: url, limit: 5, key: key)
+        #expect(loaded.entries.map(\.text) == ["legacy-secret"])
+        #expect(ClipboardHistory.isEncrypted(try Data(contentsOf: url)))
+        #expect(try ClipboardHistory.load(from: url, limit: 5, key: key).entries.map(\.text) == ["legacy-secret"])
+    }
+
+    @Test func encryptDecryptBinaryBlob() throws {
+        let key = SymmetricKey(size: .bits256)
+        let pngHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03])
+        let sealed = try ClipboardHistory.encrypt(pngHeader, using: key)
+        #expect(ClipboardHistory.isEncrypted(sealed))
+        #expect(sealed != pngHeader)
+        #expect(try ClipboardHistory.decrypt(sealed, using: key) == pngHeader)
+        #expect(try ClipboardHistory.decrypt(pngHeader, using: key) == pngHeader)
     }
 
     @Test func imagesDedupeByContentAndRoundTrip() throws {

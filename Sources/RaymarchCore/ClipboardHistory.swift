@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A copied image, kept as a PNG file in the history's image folder.
@@ -151,22 +152,70 @@ public struct ClipboardHistory: Sendable {
         if entries.count > limit { entries.removeLast(entries.count - limit) }
     }
 
-    // MARK: Persistence
+    // MARK: Encryption & Persistence
 
-    public func save(to url: URL) throws {
+    /// Magic prefix for AES-GCM encrypted clipboard blobs (history JSON and saved images).
+    private static let encryptedMagic = Data("RMC1".utf8)
+
+    public enum CryptoError: Error, LocalizedError {
+        case missingKey
+        case invalidFormat
+
+        public var errorDescription: String? {
+            switch self {
+            case .missingKey: "Clipboard history is encrypted, but no encryption key was provided."
+            case .invalidFormat: "Encrypted clipboard data is truncated or malformed."
+            }
+        }
+    }
+
+    public static func isEncrypted(_ data: Data) -> Bool {
+        data.starts(with: encryptedMagic)
+    }
+
+    public static func encrypt(_ data: Data, using key: SymmetricKey) throws -> Data {
+        let box = try AES.GCM.seal(data, using: key)
+        guard let combined = box.combined else { throw CryptoError.invalidFormat }
+        return encryptedMagic + combined
+    }
+
+    public static func decrypt(_ data: Data, using key: SymmetricKey) throws -> Data {
+        guard isEncrypted(data) else { return data }
+        let payload = data.dropFirst(encryptedMagic.count)
+        let box = try AES.GCM.SealedBox(combined: payload)
+        return try AES.GCM.open(box, using: key)
+    }
+
+    public func save(to url: URL, key: SymmetricKey? = nil) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(entries).write(to: url, options: [.atomic])
+        let raw = try encoder.encode(entries)
+        let output = try key.map { try Self.encrypt(raw, using: $0) } ?? raw
+        try output.write(to: url, options: [.atomic])
         // Clipboard contents can be sensitive; keep the file private to the user.
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
-    public static func load(from url: URL, limit: Int) throws -> ClipboardHistory {
+    public static func load(from url: URL, limit: Int, key: SymmetricKey? = nil) throws -> ClipboardHistory {
         guard FileManager.default.fileExists(atPath: url.path) else { return ClipboardHistory(limit: limit) }
+        let raw = try Data(contentsOf: url)
+        let json: Data
+        let wasPlaintext: Bool
+        if isEncrypted(raw) {
+            guard let key else { throw CryptoError.missingKey }
+            json = try decrypt(raw, using: key)
+            wasPlaintext = false
+        } else {
+            json = raw
+            wasPlaintext = true
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return ClipboardHistory(limit: limit, entries: try decoder.decode([ClipEntry].self, from: Data(contentsOf: url)))
+        let history = ClipboardHistory(limit: limit, entries: try decoder.decode([ClipEntry].self, from: json))
+        // One-time migration: re-save legacy plaintext clipboard.json encrypted in place.
+        if wasPlaintext, let key { try? history.save(to: url, key: key) }
+        return history
     }
 
     /// Where copied images are kept: next to clipboard.json when the history is kept, else in a temporary folder.

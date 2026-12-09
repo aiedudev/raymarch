@@ -87,7 +87,7 @@ struct PanelDetail {
         case text(String)
         /// A terminal's text in a fixed-width font, its last lines showing, each cut at the pane's edge.
         case terminal(String)
-        case image(URL)
+        case image(URL, decrypt: (@Sendable (Data) -> Data?)? = nil)
     }
     /// Says when the pane shows something else, so moving to another row with the same detail does nothing.
     let id: String

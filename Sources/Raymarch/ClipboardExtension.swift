@@ -57,7 +57,7 @@ final class ClipboardExtension: LauncherExtension {
     }()
 
     private func detail(_ entry: ClipEntry) -> PanelDetail {
-        let preview: PanelDetail.Preview = entry.image.map { .image(monitor.imageURL($0)) } ?? .text(entry.text)
+        let preview: PanelDetail.Preview = entry.image.map { .image(monitor.imageURL($0), decrypt: monitor.imageDecryptor()) } ?? .text(entry.text)
         var info = entry.information.map { (label: $0.label, value: $0.value, iconPath: $0.label == "Source" ? entry.sourcePath : nil) }
         info.append(("Copied", Self.copiedFormat.string(from: entry.date), nil))
         return PanelDetail(id: entry.identity + "\u{1}" + entry.date.description, preview: preview, information: info)

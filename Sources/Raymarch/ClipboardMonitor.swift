@@ -28,6 +28,34 @@ final class ClipboardMonitor {
     var onThumbnail: () -> Void = {}
     /// Kept while its image is on the pasteboard.
     private var tiffProvider: TIFFProvider?
+    /// Cached 256-bit key from the login keychain, used to encrypt persisted history and images.
+    private var encryptionKey: SymmetricKey?
+    private static let keychainService = "Raymarch Clipboard"
+    private static let keychainAccount = "clipboard-history"
+
+    private func key() -> SymmetricKey? {
+        if let encryptionKey { return encryptionKey }
+        let loaded = Keychain.symmetricKey(service: Self.keychainService, account: Self.keychainAccount)
+        if loaded == nil { NSLog("raymarch: could not access keychain for clipboard encryption") }
+        encryptionKey = loaded
+        return loaded
+    }
+
+    /// Reads an image file from disk, decrypting it if it was saved encrypted.
+    nonisolated static func readImageData(at url: URL, key: SymmetricKey?) -> Data? {
+        guard let raw = try? Data(contentsOf: url) else { return nil }
+        guard ClipboardHistory.isEncrypted(raw) else { return raw }
+        guard let key else { return nil }
+        return try? ClipboardHistory.decrypt(raw, using: key)
+    }
+
+    func imageDecryptor() -> (@Sendable (Data) -> Data?)? {
+        guard let k = key() else { return nil }
+        return { raw in
+            guard ClipboardHistory.isEncrypted(raw) else { return raw }
+            return try? ClipboardHistory.decrypt(raw, using: k)
+        }
+    }
 
     /// Pasteboard types apps use to say a copy must not be recorded (see nspasteboard.org).
     private static let ignoredTypes: Set<String> = [
@@ -46,7 +74,7 @@ final class ClipboardMonitor {
         guard let c else { stop(); return }
         if c.persist && !persist {
             do {
-                var stored = try ClipboardHistory.load(from: ClipboardHistory.storeURL, limit: c.maxItems)
+                var stored = try ClipboardHistory.load(from: ClipboardHistory.storeURL, limit: c.maxItems, key: key())
                 // Anything copied while persistence was off stays on top.
                 for e in history.entries.reversed() { stored.add(e) }
                 moveImages(of: history, to: ClipboardHistory.imageFolder(persist: true))
@@ -104,7 +132,7 @@ final class ClipboardMonitor {
 
     /// Converts to PNG and writes the file off the main thread, then records it.
     private func addImage(_ data: Data, source: String?, sourcePath: String?) {
-        let folder = imageFolder, date = Date()
+        let folder = imageFolder, date = Date(), encKey = persist ? key() : nil
         Task.detached(priority: .utility) {
             guard let rep = NSBitmapImageRep(data: data),
                   let png = data.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? data : rep.representation(using: .png, properties: [:]),
@@ -113,7 +141,10 @@ final class ClipboardMonitor {
             let url = folder.appendingPathComponent(name)
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                if !FileManager.default.fileExists(atPath: url.path) { try png.write(to: url, options: .atomic) }
+                if !FileManager.default.fileExists(atPath: url.path) {
+                    let payload = try encKey.map { try ClipboardHistory.encrypt(png, using: $0) } ?? png
+                    try payload.write(to: url, options: .atomic)
+                }
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             } catch {
                 NSLog("raymarch: could not keep copied image: \(error)")
@@ -131,7 +162,7 @@ final class ClipboardMonitor {
         let pb = NSPasteboard.general
         pb.clearContents()
         if let image = entry.image {
-            guard let png = try? Data(contentsOf: imageURL(image)) else { return }
+            guard let png = Self.readImageData(at: imageURL(image), key: key()) else { return }
             let item = NSPasteboardItem()
             item.setData(png, forType: .png)
             let provider = TIFFProvider(png: png)
@@ -153,11 +184,12 @@ final class ClipboardMonitor {
         if let hit = thumbnails[image.file] { return hit }
         // One that is being made, or could not be made, is not started again.
         guard thumbnailsAsked.insert(image.file).inserted else { return nil }
-        let url = imageURL(image), file = image.file, edge = Int(points * 4)
+        let url = imageURL(image), file = image.file, edge = Int(points * 4), encKey = key()
         Task.detached(priority: .userInitiated) {
             let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                            kCGImageSourceThumbnailMaxPixelSize: edge] as CFDictionary
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            guard let png = Self.readImageData(at: url, key: encKey),
+                  let source = CGImageSourceCreateWithData(png as CFData, nil),
                   let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return }
             await MainActor.run {
                 if self.thumbnails.count > 512 { self.thumbnails = [:]; self.thumbnailsAsked = [] }
@@ -170,10 +202,10 @@ final class ClipboardMonitor {
     }
 
     private func save() {
-        let snapshot = history, persist = persist, folder = imageFolder
+        let snapshot = history, persist = persist, folder = imageFolder, encKey = persist ? key() : nil
         AppDelegate.ioQueue.async {
             if persist {
-                do { try snapshot.save(to: ClipboardHistory.storeURL) }
+                do { try snapshot.save(to: ClipboardHistory.storeURL, key: encKey) }
                 catch { NSLog("raymarch: could not save clipboard history: \(error)") }
             }
             // Images that dropped off the end of the history go too.
