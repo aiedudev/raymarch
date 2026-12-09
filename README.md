@@ -11,6 +11,7 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 
 - **Keychain-encrypted clipboard history:** Persisted `clipboard.json` and `clipboard-images/*.png` are encrypted at rest with a 256-bit `AES.GCM` key stored in the macOS login Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), with automatic one-time migration from legacy plaintext history.
 - **Snippets (`[extensions.snippets]`):** Raycast-style text snippets with an in-panel two-column GUI editor (`snippets:create`), fuzzy search with live preview (`snippets:search`), global keyword auto-expansion (e.g. `:dt:`, `:date:`), dynamic placeholders (`{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`), and a plain-text TOML config at `~/.config/raymarch/snippets.toml` with live reload.
+- **Timed Caffeinate (`macos:caffeinate_for`):** Extends `macos:caffeinate` with presets, custom duration input (`25m`, `1h30m`, `1:30`, `until 5pm`), and a live menu bar countdown.
 - **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
 
 ### Fork Benchmarks

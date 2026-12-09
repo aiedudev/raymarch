@@ -9,10 +9,23 @@ import Testing
         #expect(CaffeinateDuration.parse("2h") == 7200)
         #expect(CaffeinateDuration.parse("1.5h") == 5400)
         #expect(CaffeinateDuration.parse("1h30m") == 5400)
+        #expect(CaffeinateDuration.parse("1:30") == 5400)
+        #expect(CaffeinateDuration.parse("0:45") == 2700)
         #expect(CaffeinateDuration.parse("1h 30m 15s") == 5415)
         #expect(CaffeinateDuration.parse("90s") == 90)
         #expect(CaffeinateDuration.parse("1d") == 86400)
         #expect(CaffeinateDuration.parse("2 hours 15 mins") == 8100)
+    }
+
+    @Test func parsesUntilClockTimes() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 14, minute: 0, second: 0))!
+        #expect(CaffeinateDuration.parse("until 5pm", now: now, calendar: cal) == 3.0 * 3600)
+        #expect(CaffeinateDuration.parse("5:30pm", now: now, calendar: cal) == 3.5 * 3600)
+        #expect(CaffeinateDuration.parse("until 17:15", now: now, calendar: cal) == 3.25 * 3600)
+        // Earlier than now wraps to tomorrow
+        #expect(CaffeinateDuration.parse("until 1pm", now: now, calendar: cal) == 23.0 * 3600)
     }
 
     @Test func rejectsEmptyZeroNegativeAndInvalidInput() {

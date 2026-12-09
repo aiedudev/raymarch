@@ -355,9 +355,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return (list + activeExtensions.flatMap { $0.qualifiedCommands }).filter { !config.disabledCommands.contains($0.id) }
     }
 
-    /// Picker for `macos:caffeinate_for`: presets + freeform duration parsing (e.g. "30m", "2h", "1h30m").
+    /// Picker for `macos:caffeinate_for`: presets + freeform duration parsing (e.g. "30m", "2h", "1h30m", "1:30", "until 5pm").
     private var caffeinateForMode: PanelMode {
-        PanelMode(name: "caffeinate-for", placeholder: "duration (e.g. 30m, 2h, 1h30m)") { q in
+        PanelMode(name: "caffeinate-for", placeholder: "type a duration (e.g. 25m, 1h30m, 1:30, until 5pm)") { q in
             let trimmed = q.trimmingCharacters(in: .whitespaces)
             var items: [PanelItem] = []
 
