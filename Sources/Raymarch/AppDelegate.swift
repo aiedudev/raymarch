@@ -97,6 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registerHotKey()
         watchConfig()
         rescan()
+        Caffeinate.onChange = { [weak self] in
+            guard let self, panel.isVisible else { return }
+            panel.updateResults()
+        }
         if CommandLine.arguments.contains("--show") { panel.present(startMode) }
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
             snapshot(to: CommandLine.arguments[i + 1])
@@ -335,8 +339,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Caffeinate.toggle()
                 if panel.isVisible { panel.updateResults() }
             },
+            Command(id: "macos:caffeinate_for", title: "macos:caffeinate_for", keepsOpen: true,
+                    stateSymbol: { Caffeinate.isOn ? "cup.and.heat.waves.fill" : nil },
+                    withText: { [unowned self] typed in
+                        if let secs = CaffeinateDuration.parse(typed) {
+                            Caffeinate.on(for: secs)
+                            panel.dismiss()
+                        } else {
+                            panel.present(caffeinateForMode, query: typed)
+                        }
+                    }) { [unowned self] in
+                panel.present(caffeinateForMode, query: "")
+            },
         ]
         return (list + activeExtensions.flatMap { $0.qualifiedCommands }).filter { !config.disabledCommands.contains($0.id) }
+    }
+
+    /// Picker for `macos:caffeinate_for`: presets + freeform duration parsing (e.g. "30m", "2h", "1h30m").
+    private var caffeinateForMode: PanelMode {
+        PanelMode(name: "caffeinate-for", placeholder: "duration (e.g. 30m, 2h, 1h30m)") { q in
+            let trimmed = q.trimmingCharacters(in: .whitespaces)
+            var items: [PanelItem] = []
+
+            if Caffeinate.isOn && trimmed.isEmpty {
+                let status = Caffeinate.remaining.map { "\(CaffeinateDuration.format($0)) left" } ?? "Indefinitely"
+                items.append(PanelItem(
+                    title: "Turn Off Caffeinate",
+                    iconPath: nil,
+                    symbol: "cup.and.saucer",
+                    kind: ItemKind(label: status, standalone: true)
+                ) {
+                    Caffeinate.off()
+                })
+            }
+
+            if !trimmed.isEmpty, let secs = CaffeinateDuration.parse(trimmed) {
+                let formatted = CaffeinateDuration.format(secs)
+                items.append(PanelItem(
+                    title: "Keep awake for \(formatted)",
+                    iconPath: nil,
+                    symbol: "cup.and.heat.waves.fill",
+                    kind: ItemKind(label: "Custom", standalone: true)
+                ) {
+                    Caffeinate.on(for: secs)
+                })
+            }
+
+            let matchingPresets = trimmed.isEmpty
+                ? CaffeinateDuration.presets
+                : CaffeinateDuration.presets.filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
+            for preset in matchingPresets {
+                let label = preset.seconds.map(CaffeinateDuration.format) ?? "No limit"
+                items.append(PanelItem(
+                    title: preset.title,
+                    iconPath: nil,
+                    symbol: preset.seconds == nil ? "infinity" : "timer",
+                    kind: ItemKind(label: label)
+                ) {
+                    Caffeinate.on(for: preset.seconds)
+                })
+            }
+
+            if items.isEmpty {
+                items.append(PanelItem(
+                    title: "Try a duration like 30m, 2h, or 1h30m",
+                    iconPath: nil,
+                    symbol: "exclamationmark.circle",
+                    keepsOpen: true
+                ) {})
+            }
+            return PanelResults(items)
+        } onClose: { [unowned self] in
+            panel.present(appsMode, query: "")
+        }
     }
 
     /// Adds a command to commands.disabled in the config file, then reloads. Returns a message for the footer.

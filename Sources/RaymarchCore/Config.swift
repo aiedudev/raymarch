@@ -368,6 +368,7 @@ public struct Config {
     "macos:shut_down" = "power"
     "macos:empty_trash" = "trash"
     "macos:caffeinate" = "cup.and.saucer"
+    "macos:caffeinate_for" = "timer"
     "raymarch:restart" = "arrow.clockwise"
     "raymarch:self_update" = "arrow.down.app"
     "clipboard:history" = "clipboard"

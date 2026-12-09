@@ -12,6 +12,9 @@ public enum CommandDescriptions {
         "macos:shut_down": "Shut down the Mac; power off the computer, turn it off",
         "macos:empty_trash": "Empty the Trash; delete the files in the bin for good and free disk space",
         "macos:caffeinate": "Keep the Mac awake: prevent sleep and stop the display from turning off or dimming, like coffee. Run again to let it sleep",
+        "macos:caffeinate_for": "Keep the Mac awake for a set duration or timer (e.g. 30 minutes, 2 hours); prevent sleep temporarily",
+        "snippets:search": "Search, preview, edit and paste text snippets with dynamic placeholders",
+        "snippets:create": "Create a new text snippet with an auto-expansion keyword and dynamic placeholders",
 
         "transcribe:record": "Dictate: record speech from the microphone and type the text; voice to text, speech recognition",
         "transcribe:record_send": "Dictate a message: record speech, type the text and press return to send it",
