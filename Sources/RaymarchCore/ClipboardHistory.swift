@@ -239,11 +239,14 @@ public struct ClipboardSettings: Equatable {
     public var persist: Bool
     public var paste: Bool
     public var placeholder: String
+    /// Milliseconds between the keys of clipboard:typewrite.
+    public var typewriteDelay: Int
 
     public init(_ s: ExtensionSettings) throws {
         maxItems = max(1, try s.int("max_items"))
         persist = try s.bool("persist")
         paste = try s.bool("paste")
         placeholder = try s.string("placeholder")
+        typewriteDelay = max(0, try s.int("typewrite_delay_ms"))
     }
 }

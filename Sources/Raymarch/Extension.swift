@@ -8,6 +8,8 @@ struct Command {
     var id: String
     var title: String
     var keepsOpen = false
+    /// A symbol that replaces the configured one while it returns one, e.g. to show that the command is on.
+    var stateSymbol: (() -> String?)? = nil
     /// Runs when a hotkey that ran the command is let go, for commands that act while a key is held.
     var release: (() -> Void)? = nil
     /// Run instead of `run`, with the text typed in the root search, by the command's hotkey (launcher

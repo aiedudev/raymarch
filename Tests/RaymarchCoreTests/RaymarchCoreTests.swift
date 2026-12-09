@@ -238,7 +238,9 @@ import Testing
         let c = try Config.parse("[extensions.clipboard]\npaste = false\n[hotkeys.commands]\n\"clipboard:history\" = \"cmd+shift+v\"")
         #expect(c.commandHotkeys["clipboard:history"]?.modifiers == [.command, .shift])
         let s = try ClipboardSettings(try #require(c.extensions["clipboard"]))
-        #expect(!s.paste && s.maxItems == 200)
+        #expect(!s.paste && s.maxItems == 200 && s.typewriteDelay == 8)
+        #expect(Typewrite.strokes("a\tb\r\nc\n\n") == [.text("a"), .key(48), .text("b"), .key(36), .text("c")])
+        #expect(Typewrite.strokes("\n").isEmpty)
         #expect(c.extensions["clipboard"]?.enabled == true)
         #expect(Config.standard.commandHotkeys["clipboard:history"]?.modifiers == [.option])
         // An empty string turns a default hotkey off.

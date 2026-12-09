@@ -2,7 +2,8 @@ import AppKit
 import RaymarchCore
 
 /// Clipboard history: copied text is remembered while enabled; clipboard:history browses it, and
-/// choosing an entry copies it again (and pastes it, with paste = true).
+/// choosing an entry copies it again (and pastes it, with paste = true). clipboard:typewrite types the
+/// clipboard key by key, for fields that refuse a paste.
 @MainActor
 final class ClipboardExtension: LauncherExtension {
     static let id = "clipboard"
@@ -10,6 +11,10 @@ final class ClipboardExtension: LauncherExtension {
     let monitor = ClipboardMonitor()
     private var paste = true
     private var placeholder = ""
+    private var typewriteDelay = 8
+    private var typing: Task<Void, Never>?
+    /// Escape, taken from every app while the typing goes on; it stops the typing.
+    private var escape: HotKey?
 
     init(host: ExtensionHost) {
         self.host = host
@@ -20,13 +25,57 @@ final class ClipboardExtension: LauncherExtension {
         let settings = try ClipboardSettings(s)
         paste = settings.paste
         placeholder = settings.placeholder
+        typewriteDelay = settings.typewriteDelay
         monitor.apply(settings)
     }
 
-    func disable() { monitor.apply(nil) }
+    func disable() { stopTyping(); monitor.apply(nil) }
 
     var commands: [Command] {
-        [Command(id: "history", title: "history") { [unowned self] in host.present(mode, "") }]
+        [Command(id: "history", title: "history") { [unowned self] in host.present(mode, "") },
+         Command(id: "typewrite", title: "typewrite") { [unowned self] in typewrite() }]
+    }
+
+    private func stopTyping() {
+        typing?.cancel()
+        typing = nil
+        escape = nil
+    }
+
+    /// Types the clipboard's text into the frontmost app as key presses. While it types, Escape or a second run stops it.
+    private func typewrite() {
+        if typing != nil { stopTyping(); return }
+        let strokes = Typewrite.strokes(NSPasteboard.general.string(forType: .string) ?? "")
+        guard !strokes.isEmpty else { return }
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        guard AXIsProcessTrustedWithOptions(options) else {
+            NSLog("raymarch: grant Accessibility permission to typewrite the clipboard")
+            return
+        }
+        let delay = typewriteDelay
+        escape = HotKey(combo: KeyCombo(keyCode: 53, modifiers: [])) { [weak self] in self?.stopTyping() }
+        typing = Task { [weak self] in
+            // From a hotkey the keys are still held, and held modifiers would turn the text into shortcuts.
+            if await HotKey.keysReleased(within: 3) { try? await Task.sleep(for: .milliseconds(50)) }
+            let src = CGEventSource(stateID: .combinedSessionState)
+            for stroke in strokes {
+                if Task.isCancelled { return }
+                for down in [true, false] {
+                    let e: CGEvent?
+                    switch stroke {
+                    case .key(let code): e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
+                    case .text(let s):
+                        e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
+                        let units = Array(s.utf16)
+                        e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                    }
+                    e?.flags = []
+                    e?.post(tap: .cghidEventTap)
+                }
+                try? await Task.sleep(for: .milliseconds(delay))
+            }
+            if !Task.isCancelled { self?.stopTyping() }
+        }
     }
 
     /// Entries beside a detail pane: the text, or the image, above where and when it was copied.

@@ -330,6 +330,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Command(id: "macos:restart", title: "macos:restart") { Power.restart() },
             Command(id: "macos:shut_down", title: "macos:shut_down") { Power.shutDown() },
             Command(id: "macos:empty_trash", title: "macos:empty_trash") { Trash.empty() },
+            Command(id: "macos:caffeinate", title: "macos:caffeinate", keepsOpen: true,
+                    stateSymbol: { Caffeinate.isOn ? "cup.and.heat.waves.fill" : nil }) { [unowned self] in
+                Caffeinate.toggle()
+                if panel.isVisible { panel.updateResults() }
+            },
         ]
         return (list + activeExtensions.flatMap { $0.qualifiedCommands }).filter { !config.disabledCommands.contains($0.id) }
     }
@@ -531,10 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if i < lead.count { return lead[i] }
                 if i >= lead.count + found.count { return trail[i - lead.count - found.count] }
                 let hit = found[i - lead.count]
-                if let row = catalog.rows.made[hit] { return row }
-                let row = item(for: catalog.hits[hit], key: catalog.keys[hit])
-                catalog.rows.made[hit] = row
-                return row
+                return row(catalog, hit)
             }
         }
     }
@@ -556,6 +558,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var rootFound: [Int] = []
     private var rootExtra: Set<Int> = []
 
+    /// The row of a catalog hit, kept until the catalog is rebuilt. A command whose symbol shows its
+    /// state gets a new row each time, so the symbol is current.
+    private func row(_ catalog: Catalog, _ hit: Int) -> PanelItem {
+        if let row = catalog.rows.made[hit] { return row }
+        let row = item(for: catalog.hits[hit], key: catalog.keys[hit])
+        if case .command(let c) = catalog.hits[hit], c.stateSymbol != nil { return row }
+        catalog.rows.made[hit] = row
+        return row
+    }
+
     /// ExtensionHost.catalogRows.
     private func catalogRows(_ keys: [String], limit: Int) -> [PanelItem] {
         guard limit > 0, !keys.isEmpty else { return [] }
@@ -563,9 +575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var rows: [PanelItem] = []
         for key in keys where rows.count < limit {
             guard let hit = catalog.keys.firstIndex(of: key), !rootFound.contains(hit), rootExtra.insert(hit).inserted else { continue }
-            let row = catalog.rows.made[hit] ?? item(for: catalog.hits[hit], key: key)
-            catalog.rows.made[hit] = row
-            rows.append(row)
+            rows.append(row(catalog, hit))
         }
         return rows
     }
@@ -601,7 +611,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return row
         case .command(let c):
-            var row = PanelItem(title: c.title, iconPath: nil, symbol: config.commandSymbols[c.id] ?? "?",
+            var row = PanelItem(title: c.title, iconPath: nil, symbol: c.stateSymbol?() ?? config.commandSymbols[c.id] ?? "?",
                              kind: .command,
                              shortcut: (hotkey(for: .command(c.id)) ?? config.launcherHotkeys[c.id])?.symbols,
                              hotkeyTarget: .command(c.id),

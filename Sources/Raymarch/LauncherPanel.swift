@@ -37,7 +37,7 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
         return z > 0 ? z : 1
     }()
     private var font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    private let field = NSTextField()
+    private let field = EditorAlignedCell.field()
     /// Takes the typing in place of the search field while a mode asks for a secret: it shows dots, and
     /// macOS keeps other apps from reading the keys.
     private let secretField = NSSecureTextField()

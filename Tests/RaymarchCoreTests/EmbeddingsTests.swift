@@ -12,8 +12,11 @@ import Testing
                 == "title: Cut | text: Cut is a video app for macOS. It opens: Movie, Project")
         #expect(Embeddings.appDocument(name: "Cut", info: [:], model: "other") == "Cut is an app for macOS")
         #expect(Embeddings.appDocument(name: "Cut", info: ["LSApplicationCategoryType": "com.example.odd"], model: "other") == "Cut is an app for macOS")
-        #expect(Embeddings.commandDocument(id: "transcribe:paste_last", model: "EmbeddingGemma") == "title: none | text: transcribe paste last")
-        #expect(Embeddings.commandDocument(id: "pick_color", model: "other") == "pick color")
+        #expect(Embeddings.commandDocument(id: "transcribe:no_such", model: "EmbeddingGemma") == "title: none | text: transcribe no such")
+        #expect(Embeddings.commandDocument(id: "no_such", model: "other") == "no such")
+        #expect(Embeddings.commandDocument(id: "macos:caffeinate", model: "EmbeddingGemma")
+                == "title: macos caffeinate | text: " + CommandDescriptions.all["macos:caffeinate"]!)
+        #expect(Embeddings.commandDocument(id: "x", model: "other", description: "does y") == "x: does y")
         #expect(Embeddings.query("video editor", model: "embeddinggemma-2-bf16") == "task: search result | query: video editor")
         #expect(Embeddings.query("video editor", model: "other") == "video editor")
     }

@@ -27,10 +27,14 @@ public enum Embeddings {
         return isGemma(model) ? "title: \(name) | text: \(text)" : text
     }
 
-    /// The text embedded for a command: its id as words, "screenshot:ocr" as "screenshot ocr".
-    public static func commandDocument(id: String, model: String) -> String {
+    /// The text embedded for a command: its id as words, "screenshot:ocr" as "screenshot ocr", then what it
+    /// does from CommandDescriptions, so "keep awake" finds macos:caffeinate.
+    public static func commandDocument(id: String, model: String, description: String? = nil) -> String {
         let words = id.replacingOccurrences(of: ":", with: " ").replacingOccurrences(of: "_", with: " ")
-        return isGemma(model) ? "title: none | text: " + words : words
+        guard let about = description ?? CommandDescriptions.all[id], !about.isEmpty else {
+            return isGemma(model) ? "title: none | text: " + words : words
+        }
+        return isGemma(model) ? "title: \(words) | text: \(about)" : words + ": " + about
     }
 
     /// POST <base>/embeddings for these texts; nil when `base` is no http(s) address. `dimensions` above 0

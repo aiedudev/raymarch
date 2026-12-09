@@ -94,6 +94,8 @@ then in the browser open `chrome://extensions`, turn on Developer mode, click Lo
 folder that Finder shows.
 
 - A login field shows the logins of that site. A click fills one. ⌘⇧L fills the one used last.
+- On a log-in page of a site the vault has a login for, the list shows by itself under the first field,
+  its first login chosen: ↩ fills it. The foot of the list shows the keys.
 - The toolbar button lists them too, and searches all logins. A login chosen from the search is filled
   and linked to the site, so the field offers it there from then on.
 - When you sign in with a login that the vault does not have, a bar on the page asks to save it. With a
