@@ -14,6 +14,7 @@ final class SnippetsExtension: LauncherExtension {
     private var watcher: DirectoryWatcher?
     private var watchedDir: String?
     private var restoreClipboard = true
+    private var expandEnabled = true
     private var placeholder = "search snippets"
     private var lastQuery = ""
 
@@ -25,6 +26,7 @@ final class SnippetsExtension: LauncherExtension {
     func apply(_ s: ExtensionSettings) throws {
         let settings = try SnippetsSettings(s)
         restoreClipboard = settings.restoreClipboard
+        expandEnabled = settings.expand
         placeholder = settings.placeholder
         fileURL = settings.file.isEmpty ? SnippetStore.defaultURL : URL(fileURLWithPath: settings.file)
 
@@ -122,9 +124,22 @@ final class SnippetsExtension: LauncherExtension {
                 return PanelResults([item])
             }
             let symbol = host.symbol(Self.qualified("search"), "text.badge.plus")
-            return PanelResults(count: found.count) { [unowned self] i in
-                row(for: found[i], symbol: symbol)
+            var items: [PanelItem] = []
+            if expandEnabled && !expander.isActive {
+                items.append(PanelItem(
+                    title: "Enable Accessibility for auto-expansion",
+                    iconPath: nil,
+                    symbol: "exclamationmark.triangle",
+                    kind: ItemKind(label: "Permission", standalone: true),
+                    keepsOpen: false
+                ) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                })
             }
+            items += found.map { row(for: $0, symbol: symbol) }
+            return PanelResults(items)
         }, onClose: { [unowned self] in
             host.root("")
         }, showsDetail: true)

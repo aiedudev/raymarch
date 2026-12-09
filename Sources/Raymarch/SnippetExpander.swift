@@ -14,18 +14,24 @@ final class SnippetExpander {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var activationObserver: NSObjectProtocol?
-    private var warned = false
+    private var retryTimer: Timer?
+    private var prompted = false
     private var expanding = false
+
+    /// True when the global keystroke tap is attached and listening.
+    var isActive: Bool { tap != nil }
 
     /// Marker written to `eventSourceUserData` on synthetic events so the tap ignores them.
     private static let syntheticTag: Int64 = 0x524D_534E // "RMSN"
 
     func start() {
         guard tap == nil else { return }
-        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.matcher.reset() }
+        if activationObserver == nil {
+            activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.matcher.reset() }
+            }
         }
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
             | CGEventMask(1 << CGEventType.leftMouseDown.rawValue)
@@ -51,10 +57,17 @@ final class SnippetExpander {
             },
             userInfo: me
         ) else {
-            if !warned { NSLog("raymarch: grant Accessibility permission for global snippet expansion") }
-            warned = true
+            if !prompted {
+                prompted = true
+                NSLog("raymarch: grant Accessibility permission for global snippet expansion")
+                let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
+                _ = AXIsProcessTrustedWithOptions(opts)
+            }
+            scheduleRetry()
             return
         }
+        retryTimer?.invalidate()
+        retryTimer = nil
         let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
@@ -62,7 +75,18 @@ final class SnippetExpander {
         self.source = source
     }
 
+    private func scheduleRetry() {
+        guard retryTimer == nil else { return }
+        let t = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.start() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        retryTimer = t
+    }
+
     func stop() {
+        retryTimer?.invalidate()
+        retryTimer = nil
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
         activationObserver = nil
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
