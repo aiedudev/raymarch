@@ -5,6 +5,29 @@ no AI features, fully customizable UI.
 
 ![Apps and commands](docs/screenshots/apps.png)
 
+## Fork Changes
+
+Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/raymarch) adding:
+
+- **Keychain-encrypted clipboard history:** Persisted `clipboard.json` and `clipboard-images/*.png` are encrypted at rest with a 256-bit `AES.GCM` key stored in the macOS login Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), with automatic one-time migration from legacy plaintext history.
+- **Snippets (`[extensions.snippets]`):** Raycast-style text snippets with an in-panel two-column GUI editor (`snippets:create`), fuzzy search with live preview (`snippets:search`), global keyword auto-expansion (e.g. `:dt:`, `:date:`), dynamic placeholders (`{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`), and a plain-text TOML config at `~/.config/raymarch/snippets.toml` with live reload.
+- **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
+
+### Fork Benchmarks
+
+Medians (p95) from `--bench` on an Apple M1 Max with 232 apps and 100 clipboard entries:
+
+| Operation | Time |
+| --- | --- |
+| Search one query (`"actmon"`) | 15 µs (17 µs) |
+| Search whole list (`""`) | 9 µs (9 µs) |
+| Clipboard search (`"the"`, 100 entries) | 66 µs (71 µs) |
+| Keystroke to drawn frame (same results) | 0.66 ms (0.89 ms) |
+| Move the selection to drawn frame | 0.25 ms (0.84 ms) |
+| Page down, every row new | 0.65 ms (0.97 ms) |
+
+---
+
 Medians from `make bench` on an Apple silicon Mac with 111 apps 
 
 | Operation | Time |
