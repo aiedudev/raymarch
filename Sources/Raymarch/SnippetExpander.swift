@@ -39,7 +39,7 @@ final class SnippetExpander {
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
-            options: .listenOnly,
+            options: .defaultTap,
             eventsOfInterest: mask,
             callback: { _, type, event, info in
                 guard let info else { return Unmanaged.passUnretained(event) }
