@@ -26,5 +26,6 @@ import Testing
         #expect(s.enabled == false)
         #expect(try s.double("refresh") == 10)
         #expect(try s.string("placeholder") == "join a network")
+        #expect(try s.double("clear_after") == 30)
     }
 }

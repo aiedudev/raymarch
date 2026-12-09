@@ -33,10 +33,14 @@ public struct Config {
         public var rankByUsage: Bool
         /// With text typed, matching agents come after apps, commands, settings and files.
         public var agentsLast: Bool
+        /// The most characters of an agent's folder on the right of its row; 0 = all of it.
+        public var agentFolder: Int
         /// The root search opens with the text it had when the launcher closed.
         public var keepQuery: Bool
         /// Saved links can have aliases: `alias address` saves one, and the alias finds the link.
         public var linkAliases: Bool
+        /// Saved links show the icon of their site (its favicon), fetched when the link is saved.
+        public var linkFavicons: Bool
         /// Typed words that don't match in their order match in any order.
         public var anyWordOrder: Bool
         /// Command ids listed last in the root search for any typed text, also text that matches nothing.
@@ -212,6 +216,9 @@ public struct Config {
     # With text typed, list matching agents (rex, herdr) after apps, commands, settings and files;
     # false = before them. With nothing typed they stay at the top.
     agents_last = true
+    # The most characters of an agent's folder on the right of its row, so a long path does not move the
+    # other text. A longer path shows as its last folder, cut with "…" if that is too long. 0 = the whole path.
+    agent_folder = 12
     # true = the root search opens with the text it had when the launcher closed, selected,
     # so typing replaces it; false = it opens empty.
     keep_query = false
@@ -220,6 +227,11 @@ public struct Config {
     # alias to find the link; with exactly the alias typed, the link is first, so Enter opens it.
     # false = the alias is not used.
     link_aliases = true
+    # true = a saved link shows the icon of its site (the favicon) in the search. Raymarch gets the icon
+    # from the site when the link is saved, and at start for a saved link that has none. The icons are
+    # kept in ~/Library/Caches/raymarch/favicons. false = saved links show the link symbol, and no
+    # icon is fetched.
+    link_favicons = true
     # true = two or more typed words that match nothing in their order match in any order, after all
     # other matches: `import p` finds passwords:import. false = only in the order typed.
     any_word_order = true
@@ -298,8 +310,8 @@ public struct Config {
     # With nothing typed, Enter removes the alias the link has.
     set_alias = ["cmd+e"]
     # On an entry of passwords:search, passwords:username or keepassxc:search: copy the password (or the
-    # user name) and do not paste it (Actions > Copy Password). With text selected in the search field,
-    # cmd+c copies that text.
+    # user name) and do not paste it (Actions > Copy Password). On a saved network of wifi:join: copy its
+    # password. With text selected in the search field, cmd+c copies that text.
     copy = ["cmd+c"]
     # On an app, with [extensions.uninstall] on: show what uninstalling it removes (Actions > Uninstall).
     # Nothing is removed before Enter in that view.
@@ -359,6 +371,7 @@ public struct Config {
     "raymarch:self_update" = "arrow.down.app"
     "clipboard:history" = "clipboard"
     "dictionary:search" = "book"
+    "dictionary:reverse" = "text.magnifyingglass"
     "raymarch:settings" = "gearshape"
     "raymarch:keybinds" = "keyboard"
     "raymarch:usage" = "chart.bar"
@@ -384,6 +397,7 @@ public struct Config {
     "passwords:import" = "square.and.arrow.down"
     "passwords:browser_setup" = "puzzlepiece.extension"
     "passwords:sites" = "link"
+    "passwords:audit" = "checklist"
     "passwords:lock" = "lock"
     "pdf:open" = "doc.richtext"
     "spotify:play_pause" = "playpause"
@@ -421,7 +435,7 @@ public struct Config {
     # raymarch:self_modify: type a change and a Claude Code agent makes it in Raymarch's source, in a
     # new Rex session; Rex starts a headless server if none is running. Agents need the rex extension
     # to show in the launcher. raymarch:close_self_modify ends the Rex sessions of all those agents.
-    self_modify_dir = ""                 # Raymarch's source; empty = where this build was made
+    self_modify_dir = ""                 # Raymarch's source; empty = where this build was made (the main checkout, for a build from a git worktree)
     self_modify_rex = ""                 # the rex command; empty = find it on the PATH or inside Rex.app
     self_modify_command = "claude"       # the agent, run with your login shell's environment
     self_modify_model = "claude-opus-5-5"
@@ -430,7 +444,7 @@ public struct Config {
     self_modify_notify = true            # a notification when the agent finishes (needs the rex extension); it then leads the root search until you open it
     self_modify_notify_opens_agent = true # clicking the notification shows the agent's pane in Rex; false = opens the launcher
     self_modify_mute = false             # true = mute the self_modify agent's tab in Rex: no Rex sound or notification when it finishes
-    self_modify_context = "You are changing Raymarch, a keyboard launcher for macOS written in Swift with AppKit, from inside Raymarch itself: the user typed the request into Raymarch's raymarch:self_modify command and is not watching this terminal, so don't ask questions; decide, make the change and finish. Sources/Raymarch holds the app and Sources/RaymarchCore the parts with tests. Every setting, with its documented default, is in Config.defaultTOML in Sources/RaymarchCore/Config.swift. Meet a request with a change to the user's config file when a setting already covers it, and with a code change otherwise, adding a setting for new behavior. Follow AGENTS.md and the user's CLAUDE.md. After a code change run make test, then make install, which rebuilds Raymarch and restarts it; it waits while Raymarch is recording, so let it. Commit in every git repository you change."
+    self_modify_context = "You are changing Raymarch, a keyboard launcher for macOS written in Swift with AppKit, from inside Raymarch itself: the user typed the request into Raymarch's raymarch:self_modify command and is not watching this terminal, so don't ask questions; decide, make the change and finish. Sources/Raymarch holds the app and Sources/RaymarchCore the parts with tests. Every setting, with its documented default, is in Config.defaultTOML in Sources/RaymarchCore/Config.swift. Meet a request with a change to the user's config file when a setting already covers it, and with a code change otherwise, adding a setting for new behavior. Follow AGENTS.md and the user's CLAUDE.md. After a code change run make test, commit, then run make install, which merges your branch into main, rebuilds Raymarch from main and restarts it, so the installed copy has the work of every agent; it waits while Raymarch is recording or another install runs, so let it. If it stops on a merge conflict or a failed test, fix that on your branch, commit and run it again. Never install in another way. Commit in every git repository you change."
     # raymarch:home_agent: type any task and the same agent (self_modify_command, _model, _effort,
     # _permission_mode, _rex) does it in a new Rex session in your home directory.
     home_agent_dir = ""                  # where the agent starts; empty = your home directory
@@ -459,6 +473,8 @@ public struct Config {
     placeholder = "search snippets"
 
     # Dictionary: dictionary:search looks up what you type, or the selected word, in the macOS dictionaries.
+    # The list has the definitions, the synonyms and the origin, with the part of speech short at the right
+    # ("adj."); the pane beside it has the whole text of the selected one, with its examples.
     # Names are as shown in Dictionary.app's settings; part of a name is enough.
     [extensions.dictionary]
     enabled = true
@@ -466,6 +482,21 @@ public struct Config {
     thesaurus = ""       # empty = the first thesaurus found, e.g. "Oxford American Writer’s Thesaurus"
     placeholder = "define a word"
     use_typed = true     # its hotkey, pressed with text typed in the root search, looks up that text; false = the selected word
+    keep_open = true     # dictionary:search and dictionary:reverse stay open when focus moves to another window or app, so you can read while you work there; escape or the hotkey closes them. false = as close_on_focus_loss says
+    # dictionary:reverse finds a word from its meaning: "fear of small spaces" finds claustrophobia. A local
+    # embedding model compares the typed text with the definitions of each word. Needs an OpenAI-compatible
+    # embeddings server on this Mac, e.g. oMLX with EmbeddingGemma 2; nothing leaves the Mac. The first time
+    # it opens, each word of reverse_words that the dictionary has is embedded (50,000 words in about 90
+    # seconds; raymarch --index-words does it ahead). The vectors are kept in
+    # ~/Library/Caches/dev.raymarch.Raymarch/words.index, and made again when a setting below changes.
+    reverse = false
+    reverse_placeholder = "describe a word"
+    reverse_url = "http://127.0.0.1:8000/v1"   # the server; /embeddings is added
+    reverse_model = "embeddinggemma-2-bf16"
+    reverse_api_key = ""         # sent as a Bearer token; empty = none
+    reverse_dimensions = 256     # numbers in each vector: 128, 256, 512 or 768 with EmbeddingGemma; 0 = the model's own. Fewer is a smaller index
+    reverse_words = "/usr/share/dict/words"   # a file with a word on each line
+    reverse_limit = 30           # the most words shown
 
     # Files: names from the Spotlight index, listed after apps and commands as you type. Each word typed
     # matches the start of a word in the name, so "inv 24" finds "Invoice-2024.pdf".
@@ -646,9 +677,12 @@ public struct Config {
     # strongest. Type to search them. Enter joins an open or saved network at once; for another it opens
     # a view that takes the password: type it and press Enter. The password shows while you type it.
     # macOS gives network names only with Location Services permission, asked for the first time.
+    # On a saved network the copy keybind (cmd+c, Actions > Copy Password) copies the password macOS
+    # keeps for it; macOS asks for an administrator first. The copy is hidden from clipboard history.
     [extensions.wifi]
     enabled = false
     refresh = 10         # seconds between scans while the list is open; 0 = scan once
+    clear_after = 30     # seconds until the copied password is cleared from the clipboard; 0 = never
     placeholder = "join a network"
 
     # Semantic search: finds apps and commands by what they are, e.g. "video editor" finds iMovie. A local
@@ -767,8 +801,10 @@ public struct Config {
             expanded: try get("search", "expanded", \.bool),
             rankByUsage: try get("search", "rank_by_usage", \.bool),
             agentsLast: try get("search", "agents_last", \.bool),
+            agentFolder: try get("search", "agent_folder", \.int),
             keepQuery: try get("search", "keep_query", \.bool),
             linkAliases: try get("search", "link_aliases", \.bool),
+            linkFavicons: try get("search", "link_favicons", \.bool),
             anyWordOrder: try get("search", "any_word_order", \.bool),
             fallbacks: try strings("search", "fallbacks")
         )

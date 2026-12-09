@@ -45,9 +45,10 @@ final class RaymarchExtension: LauncherExtension {
         var mute = false
     }
 
-    /// Where this build's source was, three levels up from this file.
-    private static let builtFrom = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .deletingLastPathComponent().deletingLastPathComponent().path
+    /// Where this build's source was, three levels up from this file; for a build made in a git
+    /// worktree, the main checkout.
+    private static let builtFrom = SourceCheckout.main(of: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().path)
 
     private enum List: String {
         case settings, keybinds

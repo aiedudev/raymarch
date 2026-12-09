@@ -57,7 +57,7 @@ make run     # start the launcher (default hotkey: alt+space; clipboard history:
 make check   # validate the config and print where it lives
 make test    # run the unit tests
 make bench   # time searching, typing, moving the selection and opening against your own apps
-make install # build Raymarch.app, install it to ~/Applications and (re)start it
+make install # build Raymarch.app, install it to ~/Applications and (re)start it; on a branch, merges it into main first
 make watch   # reinstall automatically whenever the sources change
 ```
 
@@ -80,6 +80,7 @@ they sync directly, with no server and no account.
 | `passwords:import` | copies in a KeePassXC database, a Proton Pass export (Settings › Export, no passphrase) or the CSV of Apple Passwords (File › Export All Passwords to File) |
 | `passwords:browser_setup` | writes the browser extension and shows how to load it |
 | `passwords:sites` | lists the pages where a login was filled; Enter opens one |
+| `passwords:audit` | lists what to clean up: copies of a login, different passwords for one login (the one filled or changed last first), one password for more than one site, no password, weak passwords, and entries not filled or changed for 2 years. Enter on one shows its entries beside their details (a letter for each password: the same letter, the same password). ⌘C copies a password and ⌘↩ opens the site, to try it. Enter on an entry: keep it and delete the others, or delete it |
 | `passwords:sync` | syncs now and lists each device |
 | `passwords:lock` | forgets the key on this device |
 
@@ -97,6 +98,11 @@ folder that Finder shows.
   and linked to the site, so the field offers it there from then on.
 - When you sign in with a login that the vault does not have, a bar on the page asks to save it. With a
   new password for a login that it has, the bar asks to update it.
+- A sign-up or new-password field, and any password field of a site with no login in the vault, offers
+  "Make a strong password". It saves a random password for the site in the vault first, then types it
+  into the page, so it is never lost. Find these entries with `passwords:search` or `passwords:audit`.
+- The email field of a sign-up form, and of a site with no login in the vault, offers the email addresses
+  used most in the vault. Typing narrows them; a click fills the field.
 - The list, the save bar and the popup have the colors, font, border and corners under `[appearance]`.
   `browser_theme = false` under `[extensions.passwords]` gives them the browser's own look.
 - Keys: in the list under a field, ↓ or ⌃N and ↑ or ⌃P choose a login, ↩ fills it, ⎋ closes the list and
@@ -126,6 +132,12 @@ computer" finds `macos:shut_down`. It needs an OpenAI-compatible embeddings serv
 [oMLX](https://github.com/jundot/omlx) with EmbeddingGemma 2 (`url`, `model`). Each app (name, category,
 document kinds) and command (name) is embedded once. The matches show after the ones found by name.
 Files are not searched.
+
+`dictionary:reverse` (`reverse = true` under `[extensions.dictionary]`) finds a word from its meaning with
+the same kind of server: "fear of small spaces" finds claustrophobia. Each word of `/usr/share/dict/words`
+that the macOS dictionary has is embedded once, from its definitions: 50,000 words in about 90 seconds,
+the first time the command opens or with `raymarch --index-words`. The pane beside the words shows the
+entry of the selected one. Enter copies the word.
 
 ## Transcription
 

@@ -360,9 +360,20 @@ import Testing
 
     @Test func unnumberedAndMultiplePartsOfSpeech() {
         let s = DictionaryText.definitions("serendipity ser·en·dip·i·ty | ˌserənˈdipədē | noun the occurrence of events by chance: a fortunate stroke. ORIGIN 1754: coined by Horace Walpole.")
-        #expect(s == [Sense(partOfSpeech: "noun", text: "the occurrence of events by chance")])
+        #expect(s == [Sense(partOfSpeech: "noun", text: "the occurrence of events by chance", examples: ["a fortunate stroke"])])
         let run = DictionaryText.definitions("run | rən | verb 1 move at a speed faster than a walk: he ran. 2 pass or slide: we ran the cable. noun 1 an act of running: a cross-country run.")
         #expect(run.map(\.partOfSpeech) == ["verb", "verb", "noun"])
+    }
+
+    @Test func examplesLabelsAndOutline() {
+        let d = DictionaryText.definitions(happy)
+        #expect(d[0].examples == ["Melissa came in looking happy", "we're happy"])
+        #expect(d[1].examples == ["happy birthday!"])
+        #expect(DictionaryText.label("adjective") == "adj." && DictionaryText.label("noun") == "n.")
+        #expect(DictionaryText.label("odd") == "odd" && DictionaryText.label(nil) == nil)
+        let run = DictionaryText.definitions("run | rən | verb 1 move at a speed faster than a walk: he ran. 2 pass or slide: we ran the cable. noun an act of running: a cross-country run.")
+        #expect(DictionaryText.outline(run) == "verb\n1  move at a speed faster than a walk\n2  pass or slide\n\nnoun\nan act of running")
+        #expect(DictionaryText.outline([]) == "")
     }
 
     @Test func synonyms() {

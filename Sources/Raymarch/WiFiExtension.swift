@@ -6,6 +6,7 @@ import RaymarchCore
 /// Wi-Fi through CoreWLAN. wifi:join lists the networks in range; Enter joins an open or saved one at
 /// once, and another opens a view that takes its password. The typed password goes to CoreWLAN in this
 /// process, never to a command line. macOS gives network names only to apps allowed Location Services.
+/// On a saved network the copy keybind copies the password macOS keeps, after macOS asks to allow it.
 @MainActor
 final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegate {
     static let id = "wifi"
@@ -13,6 +14,7 @@ final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegat
     private let host: ExtensionHost
     private var placeholder = ""
     private var refresh = 10.0
+    private var clearAfter = 30.0
 
     private enum State {
         case scanning
@@ -40,6 +42,7 @@ final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegat
 
     func apply(_ s: ExtensionSettings) throws {
         refresh = try s.double("refresh")
+        clearAfter = try s.double("clear_after")
         placeholder = try s.string("placeholder")
     }
 
@@ -168,6 +171,15 @@ final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegat
     }
 
     private func row(_ n: WiFi.Network) -> PanelItem {
+        var item = plainRow(n)
+        // The copy keybind (⌘C) copies the password macOS saved for the network.
+        if n.known && n.secure && !n.enterprise && joining != n.ssid {
+            item.copy = ("Copy Password", { [unowned self] in copyPassword(n) })
+        }
+        return item
+    }
+
+    private func plainRow(_ n: WiFi.Network) -> PanelItem {
         if joining == n.ssid {
             return PanelItem(title: "Joining \(n.ssid)", iconPath: nil, kind: ItemKind(label: "Joining", standalone: true),
                              keepsOpen: true, busy: true) {}
@@ -191,6 +203,35 @@ final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegat
         if n.known || !n.secure { join(n, password: nil) }
         else if n.enterprise { openSettings() }
         else { host.show(passwordMode(n), "") }
+    }
+
+    /// Copies the saved password of a network. macOS asks for an administrator first; the panel is
+    /// closed by then. A failure opens the list again with the cause on the row.
+    private func copyPassword(_ n: WiFi.Network) {
+        Task {
+            let ssid = n.ssid
+            let (password, status) = await Task.detached(priority: .userInitiated) { Self.savedPassword(ssid) }.value
+            if let password {
+                SecretClipboard.copy(password, clearAfter: clearAfter)
+            } else if status != errSecUserCanceled && status != errSecAuthFailed {
+                NSLog("raymarch: wifi: password of \(ssid): \(status)")
+                problems[ssid] = "No saved password on this Mac"
+                host.show(listMode, "")
+                watch()
+            }
+        }
+    }
+
+    /// The password the keychain has for a network, or the status of the last keychain that failed.
+    private nonisolated static func savedPassword(_ ssid: String) -> (String?, OSStatus) {
+        var status = errSecItemNotFound
+        for domain in [CWKeychainDomain.system, .user] {
+            var password: NSString?
+            status = CWKeychainFindWiFiPassword(domain, Data(ssid.utf8), &password)
+            if status == errSecSuccess, let password, password.length > 0 { return (password as String, status) }
+            if status == errSecUserCanceled { break }
+        }
+        return (nil, status)
     }
 
     private func turnOn() {

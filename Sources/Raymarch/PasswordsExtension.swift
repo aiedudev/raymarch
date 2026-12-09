@@ -81,6 +81,7 @@ final class PasswordsExtension: LauncherExtension {
          Command(id: "import", title: "import", keepsOpen: true) { [unowned self] in chooseImport() },
          Command(id: "browser_setup", title: "browser_setup", keepsOpen: true) { [unowned self] in browserSetup() },
          Command(id: "sites", title: "sites", keepsOpen: true) { [unowned self] in showSites() },
+         Command(id: "audit", title: "audit", keepsOpen: true) { [unowned self] in showAudit() },
          Command(id: "lock", title: "lock", keepsOpen: true) { [unowned self] in lock() }]
     }
 
@@ -432,6 +433,159 @@ final class PasswordsExtension: LauncherExtension {
         if present > 0 { parts.append("\(present) were here already") }
         if skipped > 0 { parts.append("\(skipped) left out") }
         return parts.joined(separator: ", ")
+    }
+
+    // MARK: Audit
+
+    private static let auditName = "passwords-audit", findingName = "passwords-finding"
+
+    private static func symbol(_ k: Audit.Kind) -> String {
+        switch k {
+        case .duplicate: return "doc.on.doc"
+        case .outdated: return "clock.arrow.circlepath"
+        case .reused: return "arrow.triangle.branch"
+        case .empty: return "circle.dashed"
+        case .weak: return "exclamationmark.shield"
+        case .unused: return "moon.zzz"
+        }
+    }
+
+    /// Lists what to clean up: copies, old passwords of a login, reused, empty, weak and unused entries.
+    /// Enter on one shows its entries.
+    private func showAudit(_ query: String = "") {
+        guard unlockSaved(), let vault else { ready { [unowned self] in showAudit() }; return }
+        let found = vault.audit()
+        host.show(PanelMode(name: Self.auditName, placeholder: "passwords to clean up") { [unowned self] q in
+            let shown = q.trimmingCharacters(in: .whitespaces).isEmpty ? found
+                : Fuzzy.rank(q, found, limit: .max, name: { "\($0.kind.title) \($0.subject) " + $0.entries.map { $0.title + " " + $0.username }.joined(separator: " ") })
+            if shown.isEmpty {
+                return PanelResults([PanelItem(title: found.isEmpty ? "Nothing to clean up" : "Nothing matches", iconPath: nil,
+                                               symbol: "checkmark.circle", keepsOpen: true) {}])
+            }
+            return PanelResults(count: shown.count) { [unowned self] i in
+                let f = shown[i]
+                let label = f.entries.count > 1 ? "\(f.kind.title) · \(f.entries.count)" : f.kind.title
+                return PanelItem(title: f.subject, iconPath: nil, symbol: Self.symbol(f.kind),
+                                 kind: ItemKind(label: label, standalone: true), keepsOpen: true) { [unowned self] in
+                    showFinding(f, back: q)
+                }
+            }
+        } onClose: { [unowned self] in
+            host.root("")
+        }, query)
+    }
+
+    /// The entries of one finding beside their details, the one filled or changed last first. Enter shows
+    /// what can be done with one; ⌘C copies its password and ⌘↩ opens its site, to try it there.
+    private func showFinding(_ f: Audit.Finding, back: String) {
+        guard let vault else { showAudit(); return }
+        // The entries still here; one deleted from another view or device is gone.
+        let list = f.entries.compactMap { vault.entry($0.id) }
+        guard !list.isEmpty else { showAudit(back); return }
+        // Each distinct password gets a letter, so the details say which entries have the same one.
+        var letters: [String: String] = [:]
+        for e in list where letters[e.password] == nil { letters[e.password] = String(UnicodeScalar(UInt8(65 + letters.count % 26))) }
+        let dates = RelativeDateTimeFormatter()
+        func when(_ ms: Int64) -> String { dates.localizedString(for: Date(timeIntervalSince1970: Double(ms) / 1000), relativeTo: Date()) }
+        host.show(PanelMode(name: Self.findingName, placeholder: "\(f.kind.title): \(f.subject)", search: { [unowned self] _ in
+            PanelResults(count: list.count) { [unowned self] i in
+                let e = list[i]
+                let use = vault.use(e.id)
+                let name = !e.title.isEmpty ? e.title : !e.url.isEmpty ? e.url : e.username
+                var label = use.last.map { "filled " + when($0) } ?? "changed " + when(e.modified)
+                if list.count > 1, f.kind != .reused { label = (i == 0 ? "likely current · " : "likely old · ") + label }
+                var item = PanelItem(title: e.username.isEmpty || e.username == name ? name : "\(name) · \(e.username)", iconPath: nil,
+                                     symbol: i == 0 && list.count > 1 && f.kind != .reused ? "checkmark.seal" : "key",
+                                     kind: ItemKind(label: label, standalone: true), keepsOpen: true,
+                                     detail: { [unowned self] in auditDetail(e, use: use, letter: letters[e.password] ?? "", when: when) }) { [unowned self] in
+                    entryActions(e, in: f, others: list.filter { $0.id != e.id }, back: back)
+                }
+                if !e.password.isEmpty { item.copy = ("Copy Password", { [unowned self] in fill(e.password, paste: false) }) }
+                if let url = Self.siteURL(e) { item.openInApp = ("Open Site", { NSWorkspace.shared.open(url) }) }
+                return item
+            }
+        }, onClose: { [unowned self] in
+            showAudit(back)
+        }, showsDetail: true), "")
+    }
+
+    /// The address to try an entry on: its own, else its title when that is a domain.
+    private static func siteURL(_ e: Entry) -> URL? {
+        if !e.url.isEmpty, let u = URL(string: e.url.contains("://") ? e.url : "https://" + e.url), u.host != nil { return u }
+        return Site.host(of: e).flatMap { URL(string: "https://" + $0) }
+    }
+
+    private func auditDetail(_ e: Entry, use: Audit.Use, letter: String, when: (Int64) -> String) -> PanelDetail {
+        let dates = DateFormatter()
+        dates.dateStyle = .medium
+        dates.timeStyle = .short
+        func date(_ ms: Int64) -> String { dates.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)) }
+        var info: [(label: String, value: String, iconPath: String?)] = []
+        info.append(("Title", e.title, nil))
+        if !e.username.isEmpty { info.append(("User name", e.username, nil)) }
+        if !e.url.isEmpty { info.append(("Address", e.url, nil)) }
+        let strength = e.password.isEmpty ? "none" : Audit.weak(e.password) ? "weak" : "ok"
+        info.append(("Password", e.password.isEmpty ? "none" : "\(letter) · \(e.password.count) characters · \(strength)", nil))
+        if !e.totp.isEmpty { info.append(("One-time codes", "yes", nil)) }
+        info.append(("Changed", date(e.modified), nil))
+        info.append(("Made", date(e.created), nil))
+        info.append(("Filled", use.last.map { "\(when($0)), \(use.count) times" } ?? "never in the browser", nil))
+        if !e.source.isEmpty { info.append(("From", e.group.isEmpty ? e.source : "\(e.source) · \(e.group)", nil)) }
+        if let vault {
+            for v in vault.history(e.id).prefix(3) { info.append(("Page", v.url, nil)) }
+        }
+        let text = e.notes.isEmpty ? "Same letter, same password. ⌘C copies the password; ⌘↩ opens the site to try it." : e.notes
+        return PanelDetail(id: "audit-" + e.id.uuidString, preview: .text(text), wrapsWords: true, information: info)
+    }
+
+    /// What can be done with one entry of a finding. Deleting asks again, since it reaches every device.
+    private func entryActions(_ e: Entry, in f: Audit.Finding, others: [Entry], back: String) {
+        let name = e.title.isEmpty ? e.username : e.username.isEmpty ? e.title : "\(e.title) · \(e.username)"
+        let reopen = { [unowned self] in showFinding(f, back: back) }
+        var rows: [Row] = []
+        if !others.isEmpty, f.kind != .reused {
+            rows.append(Row(title: "Keep this one, delete the other \(others.count)", symbol: "checkmark.seal") { [unowned self] in
+                confirmDelete(others, "Delete the other \(others.count) of \(f.subject) on all your devices", then: reopen)
+            })
+        }
+        rows.append(Row(title: "Delete \(name)", symbol: "trash") { [unowned self] in
+            confirmDelete([e], "Delete \(name) on all your devices", then: reopen)
+        })
+        if let url = Self.siteURL(e) {
+            rows.append(Row(title: "Open \(url.host ?? url.absoluteString)", symbol: "safari", label: "Try the password there") {
+                NSWorkspace.shared.open(url)
+            })
+        }
+        if !e.password.isEmpty {
+            rows.append(Row(title: "Copy the password", symbol: "key", label: "Cleared after \(Int(clearAfter)) s") { [unowned self] in fill(e.password, paste: false) })
+        }
+        if !e.username.isEmpty {
+            rows.append(Row(title: "Copy the user name", symbol: "person") { [unowned self] in fill(e.username, paste: false) })
+        }
+        rows.append(Row(title: "Back", symbol: "chevron.left", action: reopen))
+        host.show(PanelMode(name: Self.statusName, placeholder: name) { _ in
+            PanelResults(rows.map { r in
+                PanelItem(title: r.title, iconPath: nil, symbol: r.symbol,
+                          kind: r.label.isEmpty ? nil : ItemKind(label: r.label, standalone: true), keepsOpen: true) { r.action?() }
+            })
+        } onClose: { reopen() }, "")
+    }
+
+    private func confirmDelete(_ list: [Entry], _ question: String, then: @escaping () -> Void) {
+        host.show(PanelMode(name: Self.statusName, placeholder: question) { [unowned self] _ in
+            PanelResults([PanelItem(title: "No, keep \(list.count == 1 ? "it" : "them")", iconPath: nil, symbol: "xmark", keepsOpen: true) { then() },
+                          PanelItem(title: question, iconPath: nil, symbol: "trash", kind: ItemKind(label: "Delete", standalone: true), keepsOpen: true) { [unowned self] in
+                guard let vault else { return }
+                do {
+                    for e in list { try vault.delete(e.id) }
+                    reload()
+                    sync()
+                    then()
+                } catch {
+                    failed("Not deleted: \(error)")
+                }
+            }])
+        } onClose: { then() }, "")
     }
 
     // MARK: Browser

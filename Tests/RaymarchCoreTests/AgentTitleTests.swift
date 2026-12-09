@@ -10,6 +10,17 @@ import Testing
         #expect(AgentTitle.clean("", app: "codex") == nil)
         #expect(AgentTitle.clean(nil, app: "codex") == nil)
         #expect(AgentTitle.clean("<task-notification>", app: "claude-code") == nil)
+        #expect(AgentTitle.clean("π - sylvan", app: "qwen") == nil)
+        #expect(AgentTitle.clean("π - Fix parser - raymarch", app: "pi") == "Fix parser")
+    }
+
+    @Test func shortensALongFolder() {
+        #expect(AgentTitle.shortFolder("~/raymarch", limit: 12) == "~/raymarch")
+        #expect(AgentTitle.shortFolder("~/raymarch/.build/worktrees/wifi", limit: 12) == "wifi")
+        #expect(AgentTitle.shortFolder("~/raymarch/.build/worktrees/reverse-dictionary", limit: 12) == "reverse-dic…")
+        #expect(AgentTitle.shortFolder("a session with a long name", limit: 12) == "a session w…")
+        #expect(AgentTitle.shortFolder("~/raymarch/.build/worktrees/wifi", limit: 0) == "~/raymarch/.build/worktrees/wifi")
+        #expect(Config.standard.search.agentFolder == 12)
     }
 
     @Test func readsTheLastPromptFromATranscript() {

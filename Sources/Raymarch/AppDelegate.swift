@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var colorHotKey: HotKey?
     private var usage = UsageStats()
     private var links = (try? SavedLinks.load(from: SavedLinks.storeURL)) ?? SavedLinks()
+    /// search.link_favicons: the icons of the saved links' sites.
+    private let linkIcons = LinkIcons()
     /// Global hotkeys set for individual apps and commands ([hotkeys.apps], [hotkeys.commands]).
     private var itemHotKeys: [HotKey] = []
 
@@ -51,6 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         catch { NSLog("raymarch: could not read usage stats: \(error)") }
         usage.prune()
         panel = LauncherPanel(config: config)
+        linkIcons.onChange = { [unowned self] in if panel.isVisible, panel.mode.name == "apps" { panel.updateResults() } }
+        if config.search.linkFavicons { linkIcons.fetchMissing(links.entries) }
         panel.onSetHotkey = { [unowned self] in setHotkey($1, for: $0) }
         panel.onRemoveHotkey = { [unowned self] in setHotkey(nil, for: $0) }
         panel.onLauncherHotkey = { [unowned self] combo in
@@ -308,6 +312,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return PanelPrompt(host: extensionHost).fileMode("Choose the Passwords export", "In Passwords: File › Export All Passwords to File.",
                                                              types: ["csv"], button: "Import")
         }
+        // For looking at dictionary:search and dictionary:reverse, with --query.
+        if CommandLine.arguments.contains("--dictionary") { return dictionary.searchMode }
+        if CommandLine.arguments.contains("--reverse") { return dictionary.reverseMode }
         return CommandLine.arguments.contains("--clipboard") ? clipboard.mode : appsMode
     }
 
@@ -352,7 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var list: [LauncherExtension] = [
             raymarch,
             clipboard, SnippetsExtension(host: extensionHost), CalculatorExtension(host: extensionHost), NaturalCalcExtension(host: extensionHost), BrewExtension(host: extensionHost), ScreenshotExtension { [unowned self] in NSColor(config.appearance.accent) },
-            DictionaryExtension(host: extensionHost) { [unowned self] in panel.isVisible },
+            dictionary,
             KeePassXCExtension(host: extensionHost), SpotifyExtension(),
             pdf, FilesExtension(host: extensionHost) { [unowned self] in pdf.open($0) },
             RexExtension(host: extensionHost), TaildropExtension(host: extensionHost),
@@ -373,6 +380,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var raymarch = RaymarchExtension(host: extensionHost) { [unowned self] in reloadNow() }
     /// Kept by name for --bench and --clipboard.
     private lazy var clipboard = ClipboardExtension(host: extensionHost)
+    /// Kept by name for --dictionary and --reverse.
+    private lazy var dictionary = DictionaryExtension(host: extensionHost) { [unowned self] in panel.isVisible }
     /// Kept by name: the files extension opens PDFs through it.
     private lazy var pdf = PDFExtension(host: extensionHost)
     private lazy var extensionHost: ExtensionHost = {
@@ -418,6 +427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.apply(config: config)
         LoginItem.sync(enabled: config.launchAtLogin)
         AgentRows.typedLast = config.search.agentsLast
+        AgentRows.folderLimit = config.search.agentFolder
         Fuzzy.anyWordOrder = config.search.anyWordOrder
         colorPicker.apply(config.colorPicker)
         registerHotKey()
@@ -617,11 +627,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let known = links.contains(link)
         let remove = known && alias == nil
+        let favicons = config.search.linkFavicons
+        if known, favicons { item.image = linkIcons.image(for: link) }
         item.saveLink = (remove ? "Remove Link" : known ? "Set Alias" : "Save Link", { [unowned self] in
             if remove { links.remove(link) } else { links.add(link, alias: alias) }
             do { try links.save(to: SavedLinks.storeURL) } catch {
                 NSLog("raymarch: could not save links: \(error)")
                 return "Could not save links"
+            }
+            if favicons {
+                if remove { linkIcons.forget(link, remaining: links.entries) } else if linkIcons.image(for: link) == nil { linkIcons.fetch(link) }
             }
             return (remove ? "Removed " : "Saved ") + (alias.map { $0 + " — " } ?? "") + link
         })

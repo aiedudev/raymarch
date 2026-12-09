@@ -1243,7 +1243,7 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
 
     // Another window took key (a click elsewhere, a window manager switch): focus is already moving.
     func windowDidResignKey(_ notification: Notification) {
-        if config.closeOnFocusLoss { dismiss(restoreFocus: false) }
+        if config.closeOnFocusLoss, !mode.staysOpen { dismiss(restoreFocus: false) }
     }
 
     /// Open but another window has focus: only with close_on_focus_loss off.

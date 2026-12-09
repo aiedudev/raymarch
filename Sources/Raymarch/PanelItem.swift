@@ -11,9 +11,6 @@ struct ItemKind: Hashable {
     static let application = ItemKind(label: "Application")
     static let command = ItemKind(label: "Command")
     static let color = ItemKind(label: "Color")
-    static let definition = ItemKind(label: "Definition")
-    static let synonyms = ItemKind(label: "Synonyms")
-    static let origin = ItemKind(label: "Origin")
     static let calculator = ItemKind(label: "Copy Answer")
     static let url = ItemKind(label: "Open URL")
     static let link = ItemKind(label: "Link")
@@ -96,6 +93,9 @@ struct PanelDetail {
     let preview: Preview
     /// Details of one group (an agent's terminal as it changes) keep the terminal preview's scroll.
     var group: String? = nil
+    /// A text preview breaks its lines between words, as prose reads; false breaks them anywhere, so
+    /// copied text with long unbroken runs (a path, a key) fills the lines.
+    var wrapsWords = false
     /// Label and value rows under "Information"; a value may have a file whose icon goes beside it.
     var information: [(label: String, value: String, iconPath: String?)] = []
 }
@@ -144,6 +144,9 @@ struct PanelMode {
     var detailOnly = false
     /// The typed text is a secret, e.g. a master password: the field shows dots.
     var secret = false
+    /// The panel stays open when focus moves to another window or app, whatever close_on_focus_loss
+    /// says: for something to read while working elsewhere, e.g. a definition.
+    var staysOpen = false
     /// Optional full-panel custom view (replaces the search bar, list, and detail pane).
     var customView: ((Config.Appearance, NSFont) -> NSView)? = nil
     /// Optional keyDown handler while `customView` is active; return true to consume the event.

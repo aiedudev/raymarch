@@ -124,6 +124,8 @@ final class DetailView: FlippedView {
             image.image = nil
             terminal.isHidden = true
             text.isHidden = false
+            text.lineBreakMode = detail.wrapsWords ? .byWordWrapping : .byCharWrapping
+            text.cell?.truncatesLastVisibleLine = true
             text.stringValue = String(s.prefix(4000))
             let lineH = ceil((text.font?.ascender ?? 10) - (text.font?.descender ?? 0) + (text.font?.leading ?? 0)) + 1
             text.maximumNumberOfLines = max(1, Int(area.height / lineH))

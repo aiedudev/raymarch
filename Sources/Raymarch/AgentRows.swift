@@ -14,14 +14,16 @@ enum AgentRows {
     }
     /// With text typed, agents follow the other results (search.agents_last).
     static var typedLast = true
+    /// The most characters of an agent's folder on its row (search.agent_folder); 0 = all of it.
+    static var folderLimit = 12
 
     /// A self_modify agent shows in the self_modify color; a finished one shows in the finished_agent color and asks you to look.
-    /// `dir`, where the agent runs, is on the right of the row; the row's color tells its status.
+    /// `dir`, where the agent runs, is on the right of the row, short (search.agent_folder); the row's color tells its status.
     static func item(title: String, harness: String, status: String, dir: String, selfModify: Bool = false, finished: String? = nil,
                      openInApp: (title: String, run: () -> Void), action: @escaping () -> Void) -> PanelItem {
         var item = PanelItem(title: finished.map { "\($0) · look at it?" } ?? title, iconPath: nil,
                              symbol: finished == nil ? symbol(status) : "bell.badge", image: HarnessLogo.image(for: harness),
-                             kind: dir.isEmpty ? nil : ItemKind(label: dir), keepsOpen: true, action: action)
+                             kind: dir.isEmpty ? nil : ItemKind(label: AgentTitle.shortFolder(dir, limit: folderLimit)), keepsOpen: true, action: action)
         item.working = finished == nil && isWorking(status)
         item.selfModify = selfModify
         item.finishedAgent = finished != nil

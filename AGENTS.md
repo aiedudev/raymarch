@@ -15,7 +15,7 @@ When restarting raymarch always make sure there's only one (newest) version runn
 - Commit changes only to your assigned branch.
 - Stage specific files rather than using `git add .`.
 - Never force-push.
-- Do not rebase or merge main independently.
+- Do not rebase, and do not merge into main by hand: `make install` does the merge (see Integration).
 - Do not modify shared dependency lockfiles without coordination.
 
 ## Task Boundaries
@@ -33,6 +33,8 @@ Before reporting completion:
 5. Summarize modified files and any integration concerns.
 
 ## Integration
-- Only the integration agent merges into main.
-- Integration agent reviews commits and resolves conflicts.
-- Run the full test suite after integration.
+- `make install` is the integration step, and the only way to install. From a branch it merges main into the branch, runs the tests if main brought changes, moves main forward to the branch, then builds and installs from the main checkout. Thus the installed copy always has the work of every agent.
+- Commit before `make install`; it stops if the branch has changes that are not committed.
+- If it stops on a conflict or a failed test, fix that on your branch, commit and run it again.
+- One install runs at a time; a second one waits.
+- Do not use `INSTALL_BRANCH=1` (installs the branch with no merge) unless the user asks.
