@@ -7,12 +7,29 @@ no AI features, fully customizable UI.
 
 ## Fork Changes
 
-Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/raymarch) adding:
+Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/raymarch) (`prod` branch) adding:
 
 - **Keychain-encrypted clipboard history:** Persisted `clipboard.json` and `clipboard-images/*.png` are encrypted at rest with a 256-bit `AES.GCM` key stored in the macOS login Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), with automatic one-time migration from legacy plaintext history.
-- **Snippets (`[extensions.snippets]`):** Raycast-style text snippets with an in-panel two-column GUI editor (`snippets:create`), fuzzy search with live preview (`snippets:search`), global keyword auto-expansion (e.g. `:dt:`, `:date:`), dynamic placeholders (`{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`), and a plain-text TOML config at `~/.config/raymarch/snippets.toml` with live reload.
-- **Timed Caffeinate (`macos:caffeinate_for`, `macos:caffeinate_lid`):** Extends `macos:caffeinate` with presets, custom duration input (`25m`, `1h30m`, `1:30`, `until 5pm`), a live menu bar countdown, and an optional lid-closed awake toggle (`pmset -a disablesleep`, automatically restored on stop/quit).
+- **Snippets (`[extensions.snippets]`):** Raycast-style text snippets with an in-panel two-column GUI editor, plain-text TOML config (`~/.config/raymarch/snippets.toml`) with live reload, dynamic placeholders, and global keyword auto-expansion.
+- **Timed & lid-closed Caffeinate:** Extends `macos:caffeinate` with presets, custom duration input, a live menu bar countdown, and a lid-closed awake toggle.
 - **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
+
+### Fork Commands
+
+| Command | Does |
+| --- | --- |
+| `snippets:search` | fuzzy-search snippets with live placeholder preview; Enter pastes, ⌘C copies, ⌘K edits/deletes/opens `snippets.toml` |
+| `snippets:create` | opens the two-column in-panel snippet editor (`Tab` cycles fields, `⌘↩` saves, `Esc` cancels) |
+| `macos:caffeinate_for` | keep awake with presets or custom durations (`25m`, `1h30m`, `1:30`, `until 5pm`), live menu bar countdown, and lid-closed toggle |
+| `macos:caffeinate_lid` | toggles keeping the MacBook awake with the lid closed via `pmset -a disablesleep` (auto-restored on stop, timer expiry, or quit) |
+
+**Snippets placeholders:** `{date}`, `{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`.
+
+**Building this fork:**
+```sh
+make test
+INSTALL_BRANCH=1 make install
+```
 
 ### Fork Benchmarks
 
