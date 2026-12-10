@@ -36,10 +36,21 @@ final class ClipboardMonitor {
     private static let keychainService = "Raymarch Clipboard"
     private static let keychainAccount = "clipboard-history"
 
+    /// When the keychain last refused the key. Until `keyRetryAfter` passes, `key()` does not ask again,
+    /// so thumbnails and pastes do not query a locked keychain each time. Opening clipboard:history asks at once.
+    private var keyFailedAt: Date?
+    private static let keyRetryAfter: TimeInterval = 30
+
     private func key() -> SymmetricKey? {
         if let encryptionKey { return encryptionKey }
+        if let keyFailedAt, Date().timeIntervalSince(keyFailedAt) < Self.keyRetryAfter { return nil }
         let loaded = Keychain.symmetricKey(service: Self.keychainService, account: Self.keychainAccount)
-        if loaded == nil { NSLog("raymarch: could not access keychain for clipboard encryption") }
+        if loaded == nil {
+            if keyFailedAt == nil { NSLog("raymarch: could not access keychain for clipboard encryption") }
+            keyFailedAt = Date()
+        } else {
+            keyFailedAt = nil
+        }
         encryptionKey = loaded
         return loaded
     }
@@ -93,6 +104,7 @@ final class ClipboardMonitor {
     /// Retries loading persisted history when persistence is enabled but previously failed (e.g. keychain locked).
     func retryPersistenceIfNeeded() {
         guard persist && !persistenceReady else { return }
+        keyFailedAt = nil
         _ = tryEnablePersistence(maxItems: history.limit)
     }
 

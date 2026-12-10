@@ -61,7 +61,7 @@ final class LinkIcons {
             } else {
                 try? Data().write(to: none)
             }
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.fetching.remove(key)
                 guard let data, let image = Self.decoded(data) else { return }

@@ -202,7 +202,7 @@ final class DictionaryExtension: LauncherExtension {
             if let kept { return ready(kept) }
             guard wanted else { preparing = nil; return }
             do {
-                let made = try await WordIndexer.build(settings) { done, total in
+                let made = try await WordIndexer.build(settings) { [weak self] done, total in
                     Task { @MainActor [weak self] in self?.report(done, total) }
                 }
                 guard !Task.isCancelled else { return }

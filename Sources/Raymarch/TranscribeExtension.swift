@@ -308,7 +308,7 @@ final class TranscribeExtension: LauncherExtension {
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         let lines = LineBuffer()
-        out.fileHandleForReading.readabilityHandler = { h in
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let chunk = h.availableData
             guard !chunk.isEmpty else { h.readabilityHandler = nil; return }
             for line in lines.add(chunk) {
@@ -316,7 +316,7 @@ final class TranscribeExtension: LauncherExtension {
                 Task { @MainActor [weak self] in self?.handle(event) }
             }
         }
-        p.terminationHandler = { p in
+        p.terminationHandler = { [weak self] p in
             Task { @MainActor [weak self] in
                 guard let self, server === p else { return }
                 server = nil

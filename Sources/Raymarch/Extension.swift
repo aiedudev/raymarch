@@ -10,6 +10,8 @@ struct Command {
     var keepsOpen = false
     /// A symbol that replaces the configured one while it returns one, e.g. to show that the command is on.
     var stateSymbol: (() -> String?)? = nil
+    /// A title that replaces `title` in the row while it returns one, e.g. "macos:decaffeinate" while on.
+    var stateTitle: (() -> String?)? = nil
     /// Runs when a hotkey that ran the command is let go, for commands that act while a key is held.
     var release: (() -> Void)? = nil
     /// Run instead of `run`, with the text typed in the root search, by the command's hotkey (launcher

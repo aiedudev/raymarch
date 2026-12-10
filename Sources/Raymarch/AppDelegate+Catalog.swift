@@ -111,7 +111,7 @@ extension AppDelegate {
     private func row(_ catalog: Catalog, _ hit: Int) -> PanelItem {
         if let row = catalog.rows.made[hit] { return row }
         let row = item(for: catalog.hits[hit], key: catalog.keys[hit])
-        if case .command(let c) = catalog.hits[hit], c.stateSymbol != nil { return row }
+        if case .command(let c) = catalog.hits[hit], c.stateSymbol != nil || c.stateTitle != nil { return row }
         catalog.rows.made[hit] = row
         return row
     }
@@ -158,7 +158,7 @@ extension AppDelegate {
             }
             return row
         case .command(let c):
-            var row = PanelItem(title: c.title, iconPath: nil,
+            var row = PanelItem(title: c.stateTitle?() ?? c.title, iconPath: nil,
                              symbol: c.stateSymbol?() ?? config.commandSymbols[c.id] ?? c.defaultSymbol ?? "?",
                              kind: .command,
                              shortcut: (hotkey(for: .command(c.id)) ?? config.launcherHotkeys[c.id])?.symbols,

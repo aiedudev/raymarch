@@ -1,5 +1,5 @@
 import AppKit
-import ApplicationServices
+@preconcurrency import ApplicationServices
 import RaymarchCore
 
 /// menu_bar:search lists every menu item of the app in front, each with its menus and its shortcut,
@@ -138,7 +138,7 @@ final class MenuBarExtension: LauncherExtension {
     }
 
     /// Runs the closure once the app is in front, or after 0.6 s whether it is or not.
-    private func whenFront(_ pid: pid_t, tries: Int, then: @escaping () -> Void) {
+    private func whenFront(_ pid: pid_t, tries: Int, then: @escaping @MainActor @Sendable () -> Void) {
         if tries == 0 || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
             // A moment more, for the app's window to take the keyboard.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: then)
