@@ -15,11 +15,11 @@ public enum CaffeinateDuration {
     /// Upper bound (1 year) to prevent `Double` -> `Int` overflow or `.infinity` traps.
     public static let maxSeconds: TimeInterval = 365 * 86400
 
-    /// True when the input means indefinite caffeinate (e.g. `"inf"`, `"infinity"`, `"indef"`, `"forever"`, `"∞"`).
+    /// True when the input means indefinite caffeinate (e.g. `"0"`, `"inf"`, `"infinity"`, `"indef"`, `"forever"`, `"∞"`).
     public static func isIndefinite(_ input: String) -> Bool {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !s.isEmpty else { return false }
-        if s == "∞" || s == "forever" || s == "indef" || s == "indefinite" || s == "indefinitely" {
+        if s == "0" || s == "∞" || s == "forever" || s == "indef" || s == "indefinite" || s == "indefinitely" {
             return true
         }
         return s.count >= 3 && "infinity".hasPrefix(s)

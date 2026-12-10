@@ -56,6 +56,7 @@ import Testing
     }
 
     @Test func recognisesIndefiniteKeywords() {
+        #expect(CaffeinateDuration.isIndefinite("0"))
         #expect(CaffeinateDuration.isIndefinite("inf"))
         #expect(CaffeinateDuration.isIndefinite("INF"))
         #expect(CaffeinateDuration.isIndefinite("infinity"))
