@@ -17,6 +17,24 @@ final class SnippetExpander {
     private var retryTimer: Timer?
     private var prompted = false
     private var expanding = false
+    private static var pasteInFlight = false
+    private static var pastePrompted = false
+
+    deinit {
+        // Ensure the unretained CGEventTap callback can never fire after deallocation.
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+    }
+
+    /// Reads the current clipboard string, returning `""` if the pasteboard holds concealed/password-manager data.
+    static func safeClipboardString(_ pb: NSPasteboard = .general) -> String {
+        let types = Set((pb.types ?? []).map(\.rawValue))
+        guard ClipboardHistory.allowsPasteboardTypes(types) else { return "" }
+        return pb.string(forType: .string) ?? ""
+    }
 
     /// True when the global keystroke tap is attached and listening.
     var isActive: Bool { tap != nil }
@@ -89,7 +107,10 @@ final class SnippetExpander {
         retryTimer = nil
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
         activationObserver = nil
-        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         tap = nil
         source = nil
@@ -114,8 +135,12 @@ final class SnippetExpander {
 
         let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
         switch code {
-        case 51: // Backspace
-            matcher.backspace()
+        case 51: // Backspace (Option+Backspace deletes a whole word, so reset the buffer)
+            if flags.contains(.maskAlternate) {
+                matcher.reset()
+            } else {
+                matcher.backspace()
+            }
             return
         case 36, 48, 53, 76, 115, 117, 119, 123, 124, 125, 126: // Return, Tab, Esc, Enter, Home/Del/End, Arrows
             matcher.reset()
@@ -134,14 +159,15 @@ final class SnippetExpander {
     }
 
     private func expand(_ snippet: Snippet) {
-        let currentClipboard = NSPasteboard.general.string(forType: .string) ?? ""
+        let currentClipboard = Self.safeClipboardString()
         let result = SnippetRenderer.render(snippet.text, clipboard: { currentClipboard }, lookup: lookup)
         let backspaces = snippet.keyword.count
         let shouldRestore = restoreClipboard
 
         expanding = true
-        // Wait a tick so the final triggering keystroke lands in the target app before we erase it.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.015) { [weak self] in
+        // Wait for the triggering keystroke to land and for held modifiers (e.g. Shift on `:dt:`) to release
+        // so synthetic Backspace, Cmd+V, and Left Arrow aren't corrupted into Shift+Cmd+V / Option+Backspace.
+        Self.afterModifiersReleased(initialDelay: 0.015, deadline: Date().addingTimeInterval(0.35)) { [weak self] in
             guard let self else { return }
             Self.performExpansion(backspaces: backspaces, expansion: result, restoreClipboard: shouldRestore) {
                 self.expanding = false
@@ -149,9 +175,38 @@ final class SnippetExpander {
         }
     }
 
+    private static func afterModifiersReleased(initialDelay: TimeInterval, deadline: Date, run: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + initialDelay) {
+            let held = NSEvent.modifierFlags.intersection([.shift, .option, .control, .command])
+            if held.isEmpty || Date() >= deadline {
+                run()
+            } else {
+                afterModifiersReleased(initialDelay: 0.015, deadline: deadline, run: run)
+            }
+        }
+    }
+
     /// Pastes an already-rendered expansion into the frontmost app (used by both auto-expansion and snippets:search).
     static func pasteExpansion(_ expansion: SnippetExpansion, restoreClipboard: Bool, done: @escaping () -> Void = {}) {
-        performExpansion(backspaces: 0, expansion: expansion, restoreClipboard: restoreClipboard, done: done)
+        guard !pasteInFlight else { done(); return }
+        // Without Accessibility permission, Cmd+V cannot be posted; leave the expanded text on the clipboard instead.
+        guard AXIsProcessTrusted() else {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(expansion.text, forType: .string)
+            if !pastePrompted {
+                pastePrompted = true
+                let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
+                _ = AXIsProcessTrustedWithOptions(opts)
+            }
+            done()
+            return
+        }
+        pasteInFlight = true
+        performExpansion(backspaces: 0, expansion: expansion, restoreClipboard: restoreClipboard) {
+            pasteInFlight = false
+            done()
+        }
     }
 
     private static func performExpansion(
@@ -161,7 +216,10 @@ final class SnippetExpander {
         done: @escaping () -> Void
     ) {
         let pb = NSPasteboard.general
-        let saved: [[(NSPasteboard.PasteboardType, Data)]]? = restoreClipboard ? snapshot(pb) : nil
+        let types = Set((pb.types ?? []).map(\.rawValue))
+        // Never snapshot/re-write concealed password-manager items (re-writing bumps changeCount and breaks auto-clear).
+        let canRestore = restoreClipboard && ClipboardHistory.allowsPasteboardTypes(types)
+        let saved: [[(NSPasteboard.PasteboardType, Data)]]? = canRestore ? snapshot(pb) : nil
 
         // 1. Erase the typed keyword.
         let src = CGEventSource(stateID: .combinedSessionState)
@@ -212,18 +270,28 @@ final class SnippetExpander {
         }
     }
 
+    /// Only snapshot common, non-promised types so lazy Finder/Photoshop/Excel pasteboard providers don't hang the main thread.
+    private static let safeSnapshotTypes: Set<NSPasteboard.PasteboardType> = [
+        .string, .rtf, .rtfd, .html, .png, .tiff, .URL, .fileURL,
+    ]
+
     private static func snapshot(_ pb: NSPasteboard) -> [[(NSPasteboard.PasteboardType, Data)]] {
         (pb.pasteboardItems ?? []).map { item in
-            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
-        }
+            item.types.filter { safeSnapshotTypes.contains($0) }.compactMap { type in
+                item.data(forType: type).map { (type, $0) }
+            }
+        }.filter { !$0.isEmpty }
     }
 
     private static func restore(_ items: [[(NSPasteboard.PasteboardType, Data)]], to pb: NSPasteboard) {
         pb.clearContents()
         guard !items.isEmpty else { return }
+        let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
         let restored = items.map { pairs -> NSPasteboardItem in
             let item = NSPasteboardItem()
             for (type, data) in pairs { item.setData(data, forType: type) }
+            // Mark restored item transient so ClipboardMonitor doesn't re-record it as a new copy.
+            item.setString("", forType: transient)
             return item
         }
         pb.writeObjects(restored)

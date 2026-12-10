@@ -211,6 +211,7 @@ extension LauncherPanel {
     /// Clicking a row runs it.
     override func mouseDown(with event: NSEvent) {
         guard let root = contentView else { return super.mouseDown(with: event) }
+        if customView != nil { return super.mouseDown(with: event) }
         let point = root.convert(event.locationInWindow, from: nil)
         if overlay == .actions {
             let inMenu = actionsMenuView.convert(event.locationInWindow, from: nil)

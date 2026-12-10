@@ -41,18 +41,19 @@ final class SnippetEditorView: FlippedView, NSTextViewDelegate, NSTextFieldDeleg
 
     init(
         snippet: Snippet?,
+        isNew: Bool = false,
         appearance a: Config.Appearance,
         font: NSFont,
         lookup: @escaping (String) -> String?,
         onSave: @escaping (Snippet) -> Void,
         onCancel: @escaping () -> Void
     ) {
-        self.existingID = snippet?.id
+        self.existingID = isNew ? nil : snippet?.id
         self.lookup = lookup
         self.onSave = onSave
         self.onCancel = onCancel
         super.init(frame: .zero)
-        setup(snippet: snippet, appearance: a, font: font)
+        setup(snippet: snippet, isNew: isNew, appearance: a, font: font)
     }
 
     @available(*, unavailable)
@@ -62,7 +63,7 @@ final class SnippetEditorView: FlippedView, NSTextViewDelegate, NSTextFieldDeleg
         window?.makeFirstResponder(textView)
     }
 
-    private func setup(snippet: Snippet?, appearance a: Config.Appearance, font: NSFont) {
+    private func setup(snippet: Snippet?, isNew: Bool, appearance a: Config.Appearance, font: NSFont) {
         let fg = NSColor(a.foreground)
         let dim = NSColor(a.dimmed)
         let accent = NSColor(a.accent)
@@ -72,7 +73,7 @@ final class SnippetEditorView: FlippedView, NSTextViewDelegate, NSTextFieldDeleg
         let labelFont = NSFont(descriptor: font.fontDescriptor, size: max(11, a.fontSize * 0.75)) ?? font
         let smallFont = NSFont(descriptor: font.fontDescriptor, size: max(10, a.fontSize * 0.68)) ?? font
 
-        headerTitle.stringValue = snippet == nil ? "Create Snippet" : "Edit Snippet"
+        headerTitle.stringValue = (isNew || snippet == nil) ? "Create Snippet" : "Edit Snippet"
         headerTitle.font = NSFont(descriptor: font.fontDescriptor, size: max(13, a.fontSize * 0.92)) ?? font
         headerTitle.textColor = fg
 
@@ -102,10 +103,14 @@ final class SnippetEditorView: FlippedView, NSTextViewDelegate, NSTextFieldDeleg
         textView.insertionPointColor = fg
         textView.drawsBackground = false
         textView.isRichText = false
+        textView.allowsUndo = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isAutomaticTextCompletionEnabled = false
+        if #available(macOS 14.0, *) { textView.inlinePredictionType = .no }
+        if #available(macOS 15.0, *) { textView.writingToolsBehavior = .none }
         textView.textContainerInset = NSSize(width: 6, height: 8)
         textView.string = snippet?.text ?? ""
         textView.delegate = self
@@ -150,6 +155,9 @@ final class SnippetEditorView: FlippedView, NSTextViewDelegate, NSTextFieldDeleg
         f.isBordered = false
         f.drawsBackground = false
         f.focusRingType = .none
+        f.usesSingleLineMode = true
+        f.cell?.wraps = false
+        f.cell?.isScrollable = true
         f.font = font
         f.textColor = fg
         f.stringValue = value
@@ -184,7 +192,7 @@ final class SnippetEditorView: FlippedView, NSTextViewDelegate, NSTextFieldDeleg
         let editorH = max(80, bodyBottom - editorY - hintH - 8)
         textContainer.frame = NSRect(x: pad, y: editorY, width: leftW, height: editorH)
         textScroll.frame = textContainer.bounds
-        textView.frame = NSRect(x: 0, y: 0, width: textScroll.contentSize.width, height: max(textScroll.contentSize.height, editorH))
+        textView.frame = NSRect(x: 0, y: 0, width: textScroll.contentSize.width, height: max(textView.frame.height, editorH))
         textView.minSize = NSSize(width: 0, height: editorH)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
@@ -230,7 +238,7 @@ final class SnippetEditorView: FlippedView, NSTextViewDelegate, NSTextFieldDeleg
             previewText.stringValue = "Type a snippet on the left to preview…"
             return
         }
-        let clip = NSPasteboard.general.string(forType: .string) ?? ""
+        let clip = SnippetExpander.safeClipboardString()
         let expanded = SnippetRenderer.render(template, clipboard: { clip }, lookup: lookup)
         previewText.stringValue = expanded.text
     }
@@ -277,12 +285,13 @@ final class SnippetEditorView: FlippedView, NSTextViewDelegate, NSTextFieldDeleg
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
-        guard !body.isEmpty else {
+        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             errorLabel.stringValue = "Snippet text cannot be empty."
             window?.makeFirstResponder(textView)
             return
         }
-        let finalName = name.isEmpty ? (keyword.isEmpty ? String(body.prefix(32)) : keyword) : name
+        let collapsed = body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let finalName = name.isEmpty ? (keyword.isEmpty ? String(collapsed.prefix(32)) : keyword) : name
         let snippet = Snippet(id: existingID ?? UUID().uuidString, name: finalName, keyword: keyword, tags: tags, text: body)
         onSave(snippet)
     }

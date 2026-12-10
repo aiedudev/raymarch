@@ -76,6 +76,8 @@ public enum SnippetRenderer {
         return SnippetExpansion(text: before + after, cursorOffset: after.count)
     }
 
+    private static let maxExpandedLength = 100_000
+
     private static func expand(
         _ template: String,
         now: Date,
@@ -84,16 +86,18 @@ public enum SnippetRenderer {
         clipboard: () -> String,
         lookup: (String) -> String?,
         uuid: () -> String,
-        depth: Int
+        depth: Int,
+        visited: Set<String> = []
     ) -> String {
         var out = ""
         var i = template.startIndex
-        while i < template.endIndex {
+        while i < template.endIndex && out.count < maxExpandedLength {
             if template[i] == "{", let close = findClosingBrace(in: template, from: template.index(after: i)) {
                 let inner = String(template[template.index(after: i)..<close])
                 if let replacement = evaluate(inner, now: now, calendar: calendar, locale: locale,
-                                              clipboard: clipboard, lookup: lookup, uuid: uuid, depth: depth) {
-                    out += replacement
+                                              clipboard: clipboard, lookup: lookup, uuid: uuid, depth: depth, visited: visited) {
+                    let remaining = maxExpandedLength - out.count
+                    out += replacement.count > remaining ? String(replacement.prefix(remaining)) : replacement
                     i = template.index(after: close)
                     continue
                 }
@@ -134,7 +138,8 @@ public enum SnippetRenderer {
         clipboard: () -> String,
         lookup: (String) -> String?,
         uuid: () -> String,
-        depth: Int
+        depth: Int,
+        visited: Set<String>
     ) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
@@ -142,7 +147,7 @@ public enum SnippetRenderer {
         // Support shorthand `{date:yyyy-MM-dd}` / `{time:HH:mm}` as well as Raycast `{date format="yyyy-MM-dd"}`.
         let name: String
         var attrs: [String: String] = [:]
-        if let colon = trimmed.firstIndex(of: ":"), !trimmed[..<colon].contains(" ") {
+        if let colon = trimmed.firstIndex(of: ":"), !trimmed[..<colon].contains(where: \.isWhitespace) {
             name = trimmed[..<colon].lowercased()
             attrs["format"] = String(trimmed[trimmed.index(after: colon)...])
         } else if let space = trimmed.firstIndex(where: \.isWhitespace) {
@@ -195,6 +200,7 @@ public enum SnippetRenderer {
         case "iso":
             let target = applyOffset(attrs["offset"], to: now, calendar: calendar)
             let f = ISO8601DateFormatter()
+            f.timeZone = calendar.timeZone
             return f.string(from: target)
 
         case "day":
@@ -215,9 +221,13 @@ public enum SnippetRenderer {
             return cursorSentinel
 
         case "snippet":
-            guard depth < 5, let ref = attrs["name"], let body = lookup(ref) else { return nil }
+            guard depth < 5, let ref = attrs["name"] else { return nil }
+            let key = ref.trimmingCharacters(in: .whitespaces).lowercased()
+            guard !key.isEmpty, !visited.contains(key), let body = lookup(ref) else { return nil }
+            var nextVisited = visited
+            nextVisited.insert(key)
             return expand(body, now: now, calendar: calendar, locale: locale,
-                          clipboard: clipboard, lookup: lookup, uuid: uuid, depth: depth + 1)
+                          clipboard: clipboard, lookup: lookup, uuid: uuid, depth: depth + 1, visited: nextVisited)
 
         default:
             return nil
@@ -345,7 +355,7 @@ public struct SnippetStore: Sendable {
 
     public func snippet(named name: String) -> Snippet? {
         let q = name.trimmingCharacters(in: .whitespaces).lowercased()
-        return entries.first { $0.name.lowercased() == q }
+        return entries.first { $0.name.trimmingCharacters(in: .whitespaces).lowercased() == q }
     }
 
     /// Fuzzy-matches across name, keyword, tags, and body; exact keyword match ranks first.
@@ -353,7 +363,7 @@ public struct SnippetStore: Sendable {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return Array(entries.prefix(limit)) }
         let ranked = Fuzzy.rank(q, entries, limit: limit) { s in
-            [s.name, s.keyword, s.tags.joined(separator: " "), s.preview]
+            [s.name, s.keyword, s.tags.joined(separator: " "), String(s.text.prefix(1000))]
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")
         }
@@ -372,13 +382,32 @@ public struct SnippetStore: Sendable {
     }
 
     public func save(to url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try serialize().write(to: url, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        // Resolve symlinks so dotfiles symlinks (e.g. ~/.config/raymarch/snippets.toml -> ~/dotfiles/...) stay intact.
+        let target = FileManager.default.fileExists(atPath: url.path) ? url.resolvingSymlinksInPath() : url
+        let dir = target.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = Data(serialize().utf8)
+        let tmp = dir.appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).tmp")
+        let created = FileManager.default.createFile(
+            atPath: tmp.path,
+            contents: data,
+            attributes: [.posixPermissions: 0o600]
+        )
+        guard created else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do {
+            _ = try FileManager.default.replaceItemAt(target, withItemAt: tmp)
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            throw error
+        }
     }
 
     /// Parses `[[snippet]]` blocks from TOML (including multi-line `"""..."""` and `'''...'''` strings).
-    public static func parse(_ source: String) -> SnippetStore {
+    public static func parse(_ raw: String) -> SnippetStore {
+        // Normalize CRLF / CR to LF first so Swift's "\r\n" grapheme cluster never breaks line scanning.
+        let source = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         var snippets: [Snippet] = []
         var current: (id: String?, name: String, keyword: String, tags: [String], text: String)?
 
@@ -393,7 +422,7 @@ public struct SnippetStore: Sendable {
         var i = source.startIndex
         while i < source.endIndex {
             // Skip horizontal whitespace and blank lines.
-            while i < source.endIndex && (source[i] == " " || source[i] == "\t" || source[i] == "\r" || source[i] == "\n") {
+            while i < source.endIndex && (source[i] == " " || source[i] == "\t" || source[i] == "\n") {
                 i = source.index(after: i)
             }
             guard i < source.endIndex else { break }
@@ -404,13 +433,13 @@ public struct SnippetStore: Sendable {
                 continue
             }
 
-            // Table header `[[snippet]]`.
+            // Table header `[[snippet]]` (flush on any other table header so its keys don't corrupt the previous snippet).
             if source[i] == "[" {
                 let lineEnd = source[i...].firstIndex(of: "\n") ?? source.endIndex
                 let header = source[i..<lineEnd].trimmingCharacters(in: .whitespacesAndNewlines)
                 i = lineEnd
+                flush()
                 if header == "[[snippet]]" {
-                    flush()
                     current = (id: nil, name: "", keyword: "", tags: [], text: "")
                 }
                 continue
@@ -536,9 +565,17 @@ public struct SnippetStore: Sendable {
                 while i < s.endIndex && s[i] != "\n" { i = s.index(after: i) }
                 continue
             }
-            let (val, next) = parseStringValue(in: s, from: i)
-            if !val.isEmpty { items.append(val) }
-            i = next
+            if s[i] == "\"" || s[i] == "'" {
+                let (val, next) = parseStringValue(in: s, from: i)
+                if !val.isEmpty { items.append(val) }
+                i = next
+            } else {
+                // Unquoted fallback: stop at `,`, `]`, or `\n` so malformed arrays never eat the rest of the file.
+                let startTok = i
+                while i < s.endIndex && s[i] != "," && s[i] != "]" && s[i] != "\n" { i = s.index(after: i) }
+                let val = s[startTok..<i].trimmingCharacters(in: .whitespaces)
+                if !val.isEmpty { items.append(val) }
+            }
         }
         return (items, i)
     }
@@ -601,6 +638,15 @@ public struct SnippetStore: Sendable {
     private func escapeMultiline(_ s: String) -> String {
         var out = s.replacingOccurrences(of: "\\", with: "\\\\")
         out = out.replacingOccurrences(of: "\"\"\"", with: "\\\"\\\"\\\"")
+        // Escape trailing quote(s) so they don't merge with the closing `"""` delimiter.
+        var trailingQuotes = 0
+        while out.hasSuffix("\"") {
+            out.removeLast()
+            trailingQuotes += 1
+        }
+        if trailingQuotes > 0 {
+            out += String(repeating: "\\\"", count: trailingQuotes)
+        }
         return out
     }
 }

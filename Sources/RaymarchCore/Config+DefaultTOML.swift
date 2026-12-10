@@ -371,7 +371,7 @@ extension Config {
     # are always found; ones that don't are found by the program names under agents.
     [extensions.rex]
     enabled = false
-    agents = ["claude", "codex", "gemini", "opencode", "aider", "amp", "cursor-agent", "goose", "crush"]
+    agents = ["agy", "claude", "codex", "pi", "gemini", "opencode", "aider", "amp", "cursor-agent", "goose", "crush"]
     cli = ""             # the rex command; empty = find it on the PATH or inside Rex.app
     refresh = 2          # seconds between updates while the list is open
     starting_refresh = 0.4 # the same while an agent Raymarch started is not yet at work in Rex; its row shows at once

@@ -68,6 +68,7 @@ public enum AgentCommand {
             if !effort.isEmpty { args += ["--effort", effort] }
             if !permissionMode.isEmpty { args += ["--permission-mode", permissionMode] }
             if !context.isEmpty { args += ["--append-system-prompt", context] }
+            if task.hasPrefix("-") { args.append("--") }
             args.append(task)
             return args
 
@@ -86,6 +87,7 @@ public enum AgentCommand {
         case "codex", "pi":
             var args = [command]
             if !model.isEmpty { args += ["--model", model] }
+            if combinedPrompt.hasPrefix("-") { args.append("--") }
             args.append(combinedPrompt)
             return args
 
@@ -93,6 +95,7 @@ public enum AgentCommand {
             var args = [command]
             if !model.isEmpty { args += ["--model", model] }
             if !effort.isEmpty { args += ["--effort", effort] }
+            if combinedPrompt.hasPrefix("-") { args.append("--") }
             args.append(combinedPrompt)
             return args
         }

@@ -6,6 +6,11 @@ import VaultKit
 // A browser started this program as the host of the passwords extension (its origin is the argument):
 // pass its messages to the running Raymarch and exit. No app starts.
 if NativeHost.isCall(CommandLine.arguments) { NativeHost.run() }
+#else
+if CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("chrome-extension://") }) {
+    FileHandle.standardError.write("raymarch: built without VaultKit; ignoring browser native host call\n".data(using: .utf8)!)
+    exit(1)
+}
 #endif
 
 let args = CommandLine.arguments.dropFirst()

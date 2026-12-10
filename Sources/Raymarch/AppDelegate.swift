@@ -101,6 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, panel.isVisible else { return }
             panel.updateResults()
         }
+        if Caffeinate.sleepDisabledByUs {
+            Caffeinate.off()
+        }
         if CommandLine.arguments.contains("--show") { panel.present(startMode) }
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
             snapshot(to: CommandLine.arguments[i + 1])
@@ -109,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        Caffeinate.off()
+        Caffeinate.off(synchronous: true)
     }
 
     /// True during `prewarm`: the search it runs is for a hidden panel.

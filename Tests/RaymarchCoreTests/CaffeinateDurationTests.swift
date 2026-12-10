@@ -34,15 +34,24 @@ import Testing
         #expect(CaffeinateDuration.parse("0") == nil)
         #expect(CaffeinateDuration.parse("0m") == nil)
         #expect(CaffeinateDuration.parse("-10m") == nil)
+        #expect(CaffeinateDuration.parse("-0:30") == nil)
         #expect(CaffeinateDuration.parse("abc") == nil)
         #expect(CaffeinateDuration.parse("10x") == nil)
+        #expect(CaffeinateDuration.parse("inf") == nil)
+        #expect(CaffeinateDuration.parse("infinity") == nil)
+        #expect(CaffeinateDuration.parse("nan") == nil)
+        #expect(CaffeinateDuration.parse("0x10") == nil)
+        #expect(CaffeinateDuration.parse("1e20") == nil)
+        #expect(CaffeinateDuration.parse("99999999999999999") == nil)
     }
 
     @Test func formatsCompactCountdowns() {
         #expect(CaffeinateDuration.format(45) == "45s")
+        #expect(CaffeinateDuration.format(90) == "1m 30s")
         #expect(CaffeinateDuration.format(900) == "15m")
         #expect(CaffeinateDuration.format(3600) == "1h")
         #expect(CaffeinateDuration.format(5400) == "1h 30m")
         #expect(CaffeinateDuration.format(90000) == "1d 1h")
+        #expect(CaffeinateDuration.format(.infinity) == "Indefinitely")
     }
 }

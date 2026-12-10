@@ -81,7 +81,7 @@ final class ProcessMonitor {
             case nil:
                 return PanelResults([PanelItem(title: "Loading…", iconPath: nil, keepsOpen: true, busy: true) {}])
             case .failure:
-                return PanelResults([message(list == .procs ? "Could not list processes" : "Could not list ports")])
+                return PanelResults([message(list == .ports ? "Could not list ports" : "Could not list processes")])
             case .success(let snapshot):
                 return rows(snapshot, listing: listing, query: query)
             }
@@ -132,26 +132,35 @@ final class ProcessMonitor {
                 let memory = ByteCountFormatter.string(fromByteCount: bytes.overflow ? Int64.max : bytes.partialValue,
                                                        countStyle: .memory)
                 let sortLabel = listing.sortOrder == .cpu ? "Sort by Memory" : "Sort by CPU"
-                let allWithName = snapshot.processes.filter { $0.name == process.name }
+                let allMatching = snapshot.processes.filter { candidate in
+                    if let app = process.appPath { return candidate.appPath == app }
+                    return candidate.path == process.path
+                }
                 var extra: [(title: String, keys: [String], run: () -> Void)] = [
                     (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
                         instantKill([process], signal: .terminate, listing: listing)
                     }),
                 ]
-                if allWithName.count > 1 {
-                    extra.append((title: "Kill All \(process.name) (\(allWithName.count))", keys: [], run: { [unowned self] in
-                        instantKill(allWithName, signal: .kill, listing: listing)
+                if allMatching.count > 1 {
+                    extra.append((title: "Kill All \(process.name) (\(allMatching.count))", keys: [], run: { [unowned self] in
+                        instantKill(allMatching, signal: .kill, listing: listing)
                     }))
                 }
                 extra += [
-                    (title: "Copy Process Name", keys: [], run: { Self.copyToPasteboard(process.name) }),
-                    (title: "Copy Full Path", keys: [], run: { Self.copyToPasteboard(process.path) }),
+                    (title: "Copy Process Name", keys: [], run: { [unowned self] in
+                        Self.copyToPasteboard(process.name)
+                        dismiss()
+                    }),
+                    (title: "Copy Full Path", keys: [], run: { [unowned self] in
+                        Self.copyToPasteboard(process.path)
+                        dismiss()
+                    }),
                     (title: sortLabel, keys: [], run: { [unowned self] in
                         listing.sortOrder = listing.sortOrder == .cpu ? .memory : .cpu
                         host.refresh(list.command)
                     }),
                 ]
-                var item = PanelItem(
+                return PanelItem(
                     title: process.name,
                     iconPath: process.appPath,
                     symbol: process.appPath == nil ? "terminal" : nil,
@@ -163,10 +172,6 @@ final class ProcessMonitor {
                 ) { [unowned self] in
                     instantKill([process], signal: .kill, listing: listing)
                 }
-                item.forceKill = { [unowned self] in
-                    instantKill([process], signal: .kill, listing: listing)
-                }
-                return item
             }
         case .procs:
             let ordered = ProcessLists.sorted(snapshot.processes, by: listing.sortOrder)
@@ -217,7 +222,10 @@ final class ProcessMonitor {
             for target in targets {
                 let first = Self.send(signal, to: target, admin: false)
                 if case .needsAdmin = first {
-                    _ = Self.send(signal, to: target, admin: true)
+                    let elevated = Self.send(signal, to: target, admin: true)
+                    if case .failed(let msg) = elevated, msg.localizedCaseInsensitiveContains("cancel") {
+                        break
+                    }
                 }
             }
         }

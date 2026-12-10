@@ -43,16 +43,15 @@ extension AppDelegate {
             Command(id: "macos:shut_down", title: "macos:shut_down") { Power.shutDown() },
             Command(id: "macos:empty_trash", title: "macos:empty_trash") { Trash.empty() },
             Command(id: "macos:caffeinate", title: "macos:caffeinate", keepsOpen: true,
-                    stateSymbol: { Caffeinate.isOn ? "cup.and.heat.waves.fill" : nil }) { [unowned self] in
+                    stateSymbol: { (Caffeinate.isOn || Caffeinate.sleepDisabledByUs) ? "cup.and.heat.waves.fill" : nil }) {
                 Caffeinate.toggle()
-                if panel.isVisible { panel.updateResults() }
             },
             Command(id: "macos:caffeinate_for", title: "macos:caffeinate_for", keepsOpen: true,
                     stateSymbol: { Caffeinate.isOn ? "cup.and.heat.waves.fill" : nil },
                     withText: { [unowned self] typed in
                         if let secs = CaffeinateDuration.parse(typed) {
-                            Caffeinate.on(for: secs)
                             panel.dismiss()
+                            Caffeinate.on(for: secs)
                         } else {
                             panel.present(caffeinateForMode, query: typed)
                         }
@@ -60,9 +59,8 @@ extension AppDelegate {
                 panel.present(caffeinateForMode, query: "")
             },
             Command(id: "macos:caffeinate_lid", title: "macos:caffeinate_lid", keepsOpen: true,
-                    stateSymbol: { Caffeinate.allowLidClosed ? "checkmark.square" : nil }) { [unowned self] in
+                    stateSymbol: { Caffeinate.allowLidClosed ? "checkmark.square" : nil }) {
                 Caffeinate.toggleLidClosed()
-                if panel.isVisible { panel.updateResults() }
             },
             Command(id: "macos:kill", title: "macos:kill", keepsOpen: true) { [unowned self] in
                 processMonitor.open(.kill)
@@ -80,7 +78,7 @@ extension AppDelegate {
 
     /// Picker for `macos:caffeinate_for`: presets + freeform duration parsing (e.g. "30m", "2h", "1h30m", "1:30", "until 5pm").
     var caffeinateForMode: PanelMode {
-        PanelMode(name: "caffeinate-for", placeholder: "type a duration (e.g. 25m, 1h30m, 1:30, until 5pm)") { [unowned self] q in
+        PanelMode(name: "caffeinate-for", placeholder: "type a duration (e.g. 25m, 1h30m, 1:30, until 5pm)") { q in
             let trimmed = q.trimmingCharacters(in: .whitespaces)
             var items: [PanelItem] = []
 
@@ -115,9 +113,8 @@ extension AppDelegate {
                     symbol: Caffeinate.allowLidClosed ? "checkmark.square" : "square",
                     kind: ItemKind(label: Caffeinate.allowLidClosed ? "On" : "Off", standalone: true),
                     keepsOpen: true
-                ) { [unowned self] in
+                ) {
                     Caffeinate.toggleLidClosed()
-                    panel.updateResults()
                 })
             }
 
@@ -138,7 +135,7 @@ extension AppDelegate {
 
             if items.isEmpty {
                 items.append(PanelItem(
-                    title: "Try a duration like 30m, 2h, or 1h30m",
+                    title: "Try a duration like 30m, 2h, 1h30m, 1:30, or until 5pm",
                     iconPath: nil,
                     symbol: "exclamationmark.circle",
                     keepsOpen: true

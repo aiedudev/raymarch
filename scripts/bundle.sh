@@ -15,7 +15,12 @@ APP="$OUT/Raymarch.app"
 BUNDLE_ID=${BUNDLE_ID:-dev.raymarch.Raymarch}
 
 # The password manager is a submodule; fetch it if accessible, otherwise build without VaultKit.
-[ -f Vault/Package.swift ] || git submodule update --init 2>/dev/null || true
+if [ ! -f Vault/Package.swift ]; then
+  git submodule update --init 2>/dev/null || true
+  if [ ! -f Vault/Package.swift ]; then
+    echo "bundle: Vault submodule unavailable; building without VaultKit" >&2
+  fi
+fi
 swift build -c release --product raymarch
 BIN="$(swift build -c release --show-bin-path)/raymarch"
 
@@ -24,11 +29,16 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/raymarch"
 cp assets/Unicode-LICENSE.txt "$APP/Contents/Resources/"
 
+CLEANUP_DIRS=""
+trap 'for d in $CLEANUP_DIRS; do rm -rf "$d"; done' EXIT INT TERM
+
 # Draw the icon described by [icon] in the user's config.
-ICONSET=$(mktemp -d)/AppIcon.iconset
+ICON_DIR=$(mktemp -d)
+CLEANUP_DIRS="$CLEANUP_DIRS $ICON_DIR"
+ICONSET="$ICON_DIR/AppIcon.iconset"
 "$BIN" --iconset "$ICONSET"
 iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$ICONSET"
-rm -rf "$(dirname "$ICONSET")"
+rm -rf "$ICON_DIR"
 
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -67,6 +77,7 @@ KEYCHAIN_PASS=raymarch   # not a secret: the keychain holds only this certificat
 self_signed() {
   if ! security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null | grep -q "$SELF_NAME"; then
     T=$(mktemp -d)
+    CLEANUP_DIRS="$CLEANUP_DIRS $T"
     cat > "$T/cnf" <<EOF
 [req]
 distinguished_name = dn

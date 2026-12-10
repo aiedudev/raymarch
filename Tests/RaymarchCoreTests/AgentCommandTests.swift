@@ -58,4 +58,16 @@ import Testing
         #expect(AgentPreset.matching(command: "codex")?.id == "codex")
         #expect(AgentPreset.matching(command: "pi")?.id == "pi")
     }
+
+    @Test func guardsLeadingDashTasksAgainstFlagInjection() {
+        #expect(AgentCommand.build(command: "claude", task: "--dangerously-skip-permissions") == [
+            "claude", "--", "--dangerously-skip-permissions",
+        ])
+        #expect(AgentCommand.build(command: "codex", task: "- fix crash") == [
+            "codex", "--", "- fix crash",
+        ])
+        #expect(AgentCommand.build(command: "pi", task: "-h") == [
+            "pi", "--", "-h",
+        ])
+    }
 }

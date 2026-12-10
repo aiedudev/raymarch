@@ -164,6 +164,10 @@ extension LauncherPanel {
         gridView.isHidden = true
         root.addSubview(gridView)
         buildMenu(in: root, font: font)
+        if let custom = customView {
+            custom.removeFromSuperview()
+            root.addSubview(custom)
+        }
         contentView = root
         refresh()
     }

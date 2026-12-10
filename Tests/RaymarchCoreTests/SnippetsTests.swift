@@ -128,4 +128,53 @@ import Testing
         #expect(!s.expand && !s.restoreClipboard)
         #expect(c.extensions["snippets"]?.enabled == true)
     }
+
+    @Test func parsesCRLFAndRoundTripsTrailingQuotesInMultilineText() {
+        let crlf = "# Header comment\r\n\r\n[[snippet]]\r\nname = \"JSON\"\r\nkeyword = \":json\"\r\ntags = [work, api]\r\ntext = \"\"\"\r\nline 1\r\n\"quoted\"\"\"\"\r\n[other]\r\nname = \"ShouldNotOverwrite\"\r\n"
+        let parsed = SnippetStore.parse(crlf)
+        #expect(parsed.entries.count == 1)
+        #expect(parsed.entries[0].name == "JSON")
+        #expect(parsed.entries[0].tags == ["work", "api"])
+
+        // Round-trip multiline ending in `"` and `""`
+        let trailing1 = "line 1\n\"quoted\""
+        let trailing2 = "line 1\n\"\""
+        let store = SnippetStore(entries: [
+            Snippet(name: "Q1", keyword: ":q1", text: trailing1),
+            Snippet(name: "Q2", keyword: ":q2", text: trailing2),
+        ])
+        let reloaded = SnippetStore.parse(store.serialize())
+        #expect(reloaded.entries.count == 2)
+        #expect(reloaded.entries[0].text == trailing1)
+        #expect(reloaded.entries[1].text == trailing2)
+    }
+
+    @Test func breaksSelfReferentialSnippetCycles() {
+        let lookup: (String) -> String? = { name in
+            name == "Loop" ? "A{snippet name=\"Loop\"}B" : nil
+        }
+        let expanded = SnippetRenderer.render("{snippet name=\"Loop\"}", lookup: lookup)
+        #expect(expanded.text == "A{snippet name=\"Loop\"}B")
+    }
+
+    @Test func savePreservesSymlinkedSnippetsFile() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("raymarch-snippets-symlink-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let target = dir.appendingPathComponent("dotfiles-snippets.toml")
+        try "# initial\n".write(to: target, atomically: true, encoding: .utf8)
+        let link = dir.appendingPathComponent("snippets.toml")
+        try fm.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let store = SnippetStore(entries: [Snippet(name: "Test", keyword: ":t", text: "hello")])
+        try store.save(to: link)
+
+        let attrs = try fm.attributesOfItem(atPath: link.path)
+        #expect(attrs[.type] as? FileAttributeType == .typeSymbolicLink)
+        let loaded = try SnippetStore.load(from: target)
+        #expect(loaded.entries.count == 1)
+        #expect(loaded.entries[0].text == "hello")
+    }
 }

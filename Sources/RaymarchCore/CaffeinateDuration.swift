@@ -12,9 +12,12 @@ public enum CaffeinateDuration {
         ("8 hours", 8 * 60 * 60),
     ]
 
+    /// Upper bound (1 year) to prevent `Double` -> `Int` overflow or `.infinity` traps.
+    public static let maxSeconds: TimeInterval = 365 * 86400
+
     /// Parses strings like `"30"`, `"30m"`, `"1.5h"`, `"2h 15m"`, `"1:30"`, `"90s"`, `"1d"`,
     /// or clock targets like `"until 5pm"`, `"until 17:30"`, `"5:30pm"`.
-    /// Bare numbers are treated as minutes. Returns nil if empty, invalid, or <= 0.
+    /// Bare numbers are treated as minutes. Returns nil if empty, invalid, non-finite, or <= 0.
     public static func parse(_ input: String, now: Date = Date(), calendar: Calendar = .current) -> TimeInterval? {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !s.isEmpty else { return nil }
@@ -27,16 +30,21 @@ public enum CaffeinateDuration {
         // Colon duration: "1:30" -> 1h 30m, "0:45" -> 45m
         if s.contains(":"), !s.contains("am"), !s.contains("pm") {
             let parts = s.split(separator: ":", omittingEmptySubsequences: false)
-            if parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), h >= 0, m >= 0, m < 60 {
-                let total = Double(h * 3600 + m * 60)
-                return total > 0 ? total : nil
+            if parts.count == 2,
+               !parts[0].isEmpty, !parts[1].isEmpty,
+               parts[0].allSatisfy(\.isASCIIUnsignedDigit),
+               parts[1].allSatisfy(\.isASCIIUnsignedDigit),
+               let h = Int(parts[0]), let m = Int(parts[1]), m < 60 {
+                let total = Double(h) * 3600 + Double(m) * 60
+                return total > 0 && total.isFinite && total <= maxSeconds ? total : nil
             }
             return nil
         }
 
-        // Bare number -> minutes.
-        if let bare = Double(s) {
-            return bare > 0 ? bare * 60 : nil
+        // Bare positive decimal number -> minutes (rejects "inf", "nan", "0x10", "1e20", "-5").
+        if isPlainDecimal(s), let bare = Double(s), bare.isFinite, bare > 0 {
+            let total = bare * 60
+            return total.isFinite && total <= maxSeconds ? total : nil
         }
 
         // Tokenize alternating number + unit pairs, e.g. "1h30m", "2h 15m", "1.5 hrs".
@@ -52,7 +60,7 @@ public enum CaffeinateDuration {
             var sawDot = false
             while i < s.endIndex {
                 let c = s[i]
-                if c.isNumber {
+                if c.isASCIIUnsignedDigit {
                     i = s.index(after: i)
                 } else if c == "." && !sawDot {
                     sawDot = true
@@ -61,7 +69,7 @@ public enum CaffeinateDuration {
                     break
                 }
             }
-            guard i > numStart, let value = Double(s[numStart..<i]) else { return nil }
+            guard i > numStart, let value = Double(s[numStart..<i]), value.isFinite else { return nil }
 
             while i < s.endIndex && s[i].isWhitespace { i = s.index(after: i) }
             let unitStart = i
@@ -77,19 +85,41 @@ public enum CaffeinateDuration {
             default: return nil
             }
             total += value * multiplier
+            guard total.isFinite && total <= maxSeconds else { return nil }
             matchedAny = true
         }
 
-        return matchedAny && total > 0 ? total : nil
+        return matchedAny && total > 0 && total.isFinite && total <= maxSeconds ? total : nil
+    }
+
+    private static func isPlainDecimal(_ s: String) -> Bool {
+        var sawDigit = false
+        var sawDot = false
+        for c in s {
+            if c.isASCIIUnsignedDigit {
+                sawDigit = true
+            } else if c == "." && !sawDot {
+                sawDot = true
+            } else {
+                return false
+            }
+        }
+        return sawDigit
     }
 
     private static func parseUntilTime(_ s: String, now: Date, calendar: Calendar) -> TimeInterval? {
-        let hasUntil = s.hasPrefix("until ") || s.hasPrefix("til ") || s.hasPrefix("to ")
         var body = s
-        if body.hasPrefix("until ") { body = String(body.dropFirst(6)) }
-        else if body.hasPrefix("til ") { body = String(body.dropFirst(4)) }
-        else if body.hasPrefix("to ") { body = String(body.dropFirst(3)) }
-        body = body.trimmingCharacters(in: .whitespaces)
+        var hasUntil = false
+        for prefix in ["until", "til", "to"] {
+            if body.hasPrefix(prefix) {
+                let rest = body.dropFirst(prefix.count)
+                if let first = rest.first, first.isWhitespace {
+                    hasUntil = true
+                    body = String(rest).trimmingCharacters(in: .whitespaces)
+                    break
+                }
+            }
+        }
 
         let isAM = body.hasSuffix("am")
         let isPM = body.hasSuffix("pm")
@@ -99,6 +129,8 @@ public enum CaffeinateDuration {
         if isAM || isPM { body = String(body.dropLast(2)).trimmingCharacters(in: .whitespaces) }
         let parts = body.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 1 || parts.count == 2,
+              !parts[0].isEmpty, parts[0].allSatisfy(\.isASCIIUnsignedDigit),
+              parts.count == 1 || (!parts[1].isEmpty && parts[1].allSatisfy(\.isASCIIUnsignedDigit)),
               var hour = Int(parts[0]),
               let minute = parts.count == 2 ? Int(parts[1]) : 0,
               minute >= 0 && minute < 60 else { return nil }
@@ -121,20 +153,31 @@ public enum CaffeinateDuration {
             target = tomorrow
         }
         let delta = target.timeIntervalSince(now)
-        return delta > 0 ? delta : nil
+        return delta > 0 && delta.isFinite ? delta : nil
     }
 
-    /// Formats a duration in seconds as a compact string, e.g. `"2h 30m"`, `"45m"`, `"45s"`.
+    /// Formats a duration in seconds as a compact string, e.g. `"2h 30m"`, `"45m"`, `"1m 30s"`, `"45s"`.
     public static func format(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded(.up)))
+        guard seconds.isFinite else { return "Indefinitely" }
+        let clamped = min(max(0, seconds), maxSeconds)
+        let total = Int(clamped.rounded(.up))
         if total < 60 { return "\(total)s" }
         let days = total / 86400
         let hours = (total % 86400) / 3600
         let mins = (total % 3600) / 60
+        let secs = total % 60
         var parts: [String] = []
         if days > 0 { parts.append("\(days)d") }
         if hours > 0 { parts.append("\(hours)h") }
         if mins > 0 { parts.append("\(mins)m") }
+        if days == 0 && hours == 0 && secs > 0 { parts.append("\(secs)s") }
         return parts.isEmpty ? "1m" : parts.joined(separator: " ")
+    }
+}
+
+private extension Character {
+    var isASCIIUnsignedDigit: Bool {
+        guard let v = asciiValue else { return false }
+        return v >= 48 && v <= 57
     }
 }

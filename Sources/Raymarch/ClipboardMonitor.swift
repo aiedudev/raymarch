@@ -203,9 +203,9 @@ final class ClipboardMonitor {
     /// Puts an entry back on the pasteboard; it moves to the front of the history.
     func copy(_ entry: ClipEntry) {
         let pb = NSPasteboard.general
-        pb.clearContents()
         if let image = entry.image {
             guard let png = Self.readImageData(at: imageURL(image), key: key()) else { return }
+            pb.clearContents()
             let item = NSPasteboardItem()
             item.setData(png, forType: .png)
             let provider = TIFFProvider(png: png)
@@ -213,6 +213,7 @@ final class ClipboardMonitor {
             item.setDataProvider(provider, forTypes: [.tiff])
             pb.writeObjects([item])
         } else {
+            pb.clearContents()
             pb.setString(entry.text, forType: .string)
         }
         lastChange = pb.changeCount
@@ -233,7 +234,11 @@ final class ClipboardMonitor {
                            kCGImageSourceThumbnailMaxPixelSize: edge] as CFDictionary
             guard let png = Self.readImageData(at: url, key: encKey),
                   let source = CGImageSourceCreateWithData(png as CFData, nil),
-                  let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return }
+                  let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else {
+                // Allow retry later (e.g. once Keychain unlocks or migration completes).
+                await MainActor.run { _ = self.thumbnailsAsked.remove(file) }
+                return
+            }
             await MainActor.run {
                 if self.thumbnails.count > 512 { self.thumbnails = [:]; self.thumbnailsAsked = [] }
                 self.thumbnails[file] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
