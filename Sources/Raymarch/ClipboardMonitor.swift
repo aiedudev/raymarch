@@ -71,11 +71,14 @@ final class ClipboardMonitor {
     /// Starts (or stops, when `c` is nil) watching the pasteboard with these settings.
     func apply(_ c: ClipboardSettings?) {
         guard let c else { stop(); return }
-        if c.persist && (!persist || !persistenceReady) {
+        let wasPersisting = persist
+        persist = c.persist
+        history.limit = c.maxItems
+        if c.persist && (!wasPersisting || !persistenceReady) {
             tryEnablePersistence(maxItems: c.maxItems)
-        } else if !c.persist && persist {
+        } else if !c.persist && wasPersisting {
             let wasReady = persistenceReady
-            let sourceFolder = imageFolder
+            let sourceFolder = ClipboardHistory.imageFolder(persist: wasReady)
             persistenceReady = false
             if wasReady {
                 try? FileManager.default.removeItem(at: ClipboardHistory.storeURL)
@@ -84,8 +87,6 @@ final class ClipboardMonitor {
                 try? FileManager.default.removeItem(at: ClipboardHistory.imageFolder(persist: true))
             }
         }
-        persist = c.persist
-        history.limit = c.maxItems
         start()
     }
 
@@ -113,10 +114,9 @@ final class ClipboardMonitor {
             let persistedFolder = ClipboardHistory.imageFolder(persist: true)
             // Encrypt temporary images as they move into the persisted folder.
             ClipboardHistory.moveImages(pendingImages, from: tempFolder, to: persistedFolder, encryptingWith: k)
-            // Migrate any legacy plaintext images already in the persisted folder.
-            let storedImages = stored.imageFiles
+            // Migrate every legacy plaintext image already in the persisted folder (including any orphans).
             AppDelegate.ioQueue.async {
-                ClipboardHistory.encryptImages(in: persistedFolder, files: storedImages, using: k)
+                ClipboardHistory.encryptImages(in: persistedFolder, files: nil, using: k)
             }
             history = stored
             persistenceReady = true
@@ -176,7 +176,9 @@ final class ClipboardMonitor {
             let url = folder.appendingPathComponent(name)
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                if !FileManager.default.fileExists(atPath: url.path) {
+                let existing = try? Data(contentsOf: url)
+                let needsWrite = existing == nil || (encKey != nil && !ClipboardHistory.isEncrypted(existing!))
+                if needsWrite {
                     let payload = try encKey.map { try ClipboardHistory.encrypt(png, using: $0) } ?? png
                     try payload.write(to: url, options: .atomic)
                 }
@@ -187,6 +189,12 @@ final class ClipboardMonitor {
             }
             let image = ClipImage(file: name, width: rep.pixelsWide, height: rep.pixelsHigh, bytes: png.count)
             await MainActor.run {
+                // If persistence state flipped while encoding off-main, move & encrypt into the active folder.
+                let activeFolder = self.imageFolder
+                if folder != activeFolder {
+                    let activeKey = (self.persist && self.persistenceReady) ? self.key() : nil
+                    ClipboardHistory.moveImages([name], from: folder, to: activeFolder, encryptingWith: activeKey)
+                }
                 if self.history.add(ClipEntry(image: image, date: date, source: source, sourcePath: sourcePath)) { self.save() }
             }
         }

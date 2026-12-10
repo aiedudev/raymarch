@@ -211,6 +211,7 @@ public struct ClipboardHistory: Sendable {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return }
         for name in names {
+            guard !name.hasPrefix(".") else { continue }
             if let files, !files.contains(name) { continue }
             let url = folder.appendingPathComponent(name)
             guard let raw = try? Data(contentsOf: url), !isEncrypted(raw) else { continue }
