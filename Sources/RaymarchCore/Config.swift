@@ -200,12 +200,13 @@ public struct Config {
     close_on_focus_loss = true
 
     [search]
-    # Directories scanned for .app bundles. "~" expands to your home directory.
+    # Directories scanned for .app bundles, or single .app bundles. "~" expands to your home directory.
     paths = [
       "/Applications",
       "/System/Applications",
       "/System/Applications/Utilities",
       "~/Applications",
+      "/System/Library/CoreServices/Finder.app",
     ]
     # How many directory levels below each path to descend.
     max_depth = 2

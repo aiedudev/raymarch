@@ -16,6 +16,7 @@ public struct AppEntry: Hashable {
 
 public enum AppIndex {
     /// Finds .app bundles under the given directories, not descending into bundles themselves.
+    /// A path that is itself a .app bundle (e.g. Finder, which lives in CoreServices) is listed as it is.
     public static func scan(paths: [String], maxDepth: Int) -> [AppEntry] {
         let fm = FileManager.default
         var seen = Set<String>()
@@ -48,7 +49,17 @@ public enum AppIndex {
             }
         }
 
-        for p in paths { walk((p as NSString).expandingTildeInPath, 0) }
+        for p in paths {
+            let path = (p as NSString).expandingTildeInPath
+            if path.hasSuffix(".app") {
+                let real = (path as NSString).resolvingSymlinksInPath
+                if fm.fileExists(atPath: real), seen.insert(real).inserted {
+                    out.append(AppEntry(name: String((path as NSString).lastPathComponent.dropLast(4)), path: path))
+                }
+            } else {
+                walk(path, 0)
+            }
+        }
         return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 

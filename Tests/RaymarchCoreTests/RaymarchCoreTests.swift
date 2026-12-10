@@ -71,6 +71,15 @@ import Testing
 }
 
 @Suite struct SearchTests {
+    @Test func scanListsAPathThatIsAnAppBundle() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let app = dir.appendingPathComponent("Finder.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let found = AppIndex.scan(paths: [dir.path, app.path], maxDepth: 1)
+        #expect(found.map(\.name) == ["Finder"])
+    }
+
     let apps = ["Safari", "System Settings", "Slack", "Activity Monitor", "Terminal"]
         .map { AppEntry(name: $0, path: "/Applications/\($0).app") }
 
