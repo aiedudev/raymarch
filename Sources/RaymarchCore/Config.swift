@@ -381,6 +381,7 @@ public struct Config {
     "raymarch:keybinds" = "keyboard"
     "raymarch:usage" = "chart.bar"
     "raymarch:pick_icon" = "photo.on.rectangle"
+    "raymarch:pick_agent" = "cpu"
     "raymarch:self_modify" = "raymarch"
     "raymarch:close_self_modify" = "xmark.circle"
     "raymarch:home_agent" = "house"

@@ -12,6 +12,7 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 - **Keychain-encrypted clipboard history:** Persisted `clipboard.json` and `clipboard-images/*.png` are encrypted at rest with a 256-bit `AES.GCM` key stored in the macOS login Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), with automatic one-time migration from legacy plaintext history.
 - **Snippets (`[extensions.snippets]`):** Raycast-style text snippets with an in-panel two-column GUI editor, plain-text TOML config (`~/.config/raymarch/snippets.toml`) with live reload, dynamic placeholders, and global keyword auto-expansion.
 - **Timed & lid-closed Caffeinate:** Extends `macos:caffeinate` with presets, custom duration input, a live menu bar countdown, and a lid-closed awake toggle.
+- **Multi-agent `self_modify` & `home_agent` (`raymarch:pick_agent`):** Choose per-task or default coding agents (`agy` / Antigravity, `claude`, `codex`, `pi`, `gemini`, `opencode`) with per-CLI flag mapping.
 - **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
 
 ### Fork Commands
@@ -22,6 +23,7 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 | `snippets:create` | opens the two-column in-panel snippet editor (`Tab` cycles fields, `⌘↩` saves, `Esc` cancels) |
 | `macos:caffeinate_for` | keep awake with presets or custom durations (`25m`, `1h30m`, `1:30`, `until 5pm`), live menu bar countdown, and lid-closed toggle |
 | `macos:caffeinate_lid` | toggles keeping the MacBook awake with the lid closed via `pmset -a disablesleep` (auto-restored on stop, timer expiry, or quit) |
+| `raymarch:pick_agent` | sets the default coding agent (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) for `self_modify` and `home_agent` (also selectable per-task) |
 
 **Snippets placeholders:** `{date}`, `{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`.
 

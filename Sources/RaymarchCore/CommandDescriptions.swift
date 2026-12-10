@@ -59,6 +59,7 @@ public enum CommandDescriptions {
         "raymarch:restart": "Restart Raymarch; relaunch and reload the launcher",
         "raymarch:self_update": "Update Raymarch to the newest version",
         "raymarch:pick_icon": "Choose the look of the Raymarch app icon",
+        "raymarch:pick_agent": "Choose the default coding agent (Antigravity agy, Claude Code, Codex, Pi, Gemini, OpenCode) for self_modify and home_agent",
         "raymarch:usage": "Show how often each command was run; statistics",
         "raymarch:settings": "Show and change the Raymarch settings; configuration, preferences",
         "raymarch:keybinds": "Show the keyboard shortcuts and hotkeys; key bindings",
