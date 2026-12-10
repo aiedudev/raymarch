@@ -15,6 +15,14 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 - **Multi-agent `self_modify` & `home_agent` (`raymarch:pick_agent`):** Choose per-task or default coding agents (`agy` / Antigravity, `claude`, `codex`, `pi`, `gemini`, `opencode`) with per-CLI flag mapping.
 - **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
 
+### Bring Your Own Model / Agent (BYOM)
+
+Raymarch ships with **no bundled AI accounts, subscriptions, or proprietary cloud backends**. Every AI-assisted feature is strictly opt-in and **BYOM**:
+
+- **Coding agents (`raymarch:self_modify`, `raymarch:home_agent`, `raymarch:pick_agent`):** Delegates to whichever CLI agent and model you already have installed (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) inside a Rex terminal — switch defaults or pick a different agent per task.
+- **Semantic search & reverse dictionary (`[extensions.semantic]`, `dictionary:reverse`):** Uses any local OpenAI-compatible embeddings endpoint you configure (`url`, `model`, e.g. [oMLX](https://github.com/jundot/omlx) with EmbeddingGemma 2) — off by default, never phones home.
+- **Voice transcription (`[extensions.transcribe]`):** Runs 100% on-device via the optional `raymarch-transcribe` extension (Phonon-2 / NVIDIA Parakeet).
+
 ### Fork Commands
 
 | Command | Does |
