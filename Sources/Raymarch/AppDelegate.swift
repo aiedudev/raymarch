@@ -108,6 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--bench") { bench() }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        Caffeinate.off()
+    }
+
     /// Builds the rows a search would show, as displaying its results does.
     private static func touch(_ results: PanelResults) {
         for i in 0..<min(12, results.count) { _ = results[i] }
@@ -351,6 +355,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }) { [unowned self] in
                 panel.present(caffeinateForMode, query: "")
             },
+            Command(id: "macos:caffeinate_lid", title: "macos:caffeinate_lid", keepsOpen: true,
+                    stateSymbol: { Caffeinate.allowLidClosed ? "checkmark.square" : nil }) { [unowned self] in
+                Caffeinate.toggleLidClosed()
+                if panel.isVisible { panel.updateResults() }
+            },
         ]
         return (list + activeExtensions.flatMap { $0.qualifiedCommands }).filter { !config.disabledCommands.contains($0.id) }
     }
@@ -382,6 +391,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     kind: ItemKind(label: "Custom", standalone: true)
                 ) {
                     Caffeinate.on(for: secs)
+                })
+            }
+
+            if trimmed.isEmpty {
+                items.append(PanelItem(
+                    title: "Keep awake with lid closed",
+                    iconPath: nil,
+                    symbol: Caffeinate.allowLidClosed ? "checkmark.square" : "square",
+                    kind: ItemKind(label: Caffeinate.allowLidClosed ? "On" : "Off", standalone: true),
+                    keepsOpen: true
+                ) { [unowned self] in
+                    Caffeinate.toggleLidClosed()
+                    panel.updateResults()
                 })
             }
 
