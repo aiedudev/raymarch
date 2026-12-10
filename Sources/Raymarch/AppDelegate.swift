@@ -148,7 +148,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var dictionary = DictionaryExtension(host: extensionHost) { [unowned self] in panel.isVisible }
     /// Kept by name: the files extension opens PDFs through it.
     private lazy var pdf = PDFExtension(host: extensionHost)
-    lazy var processMonitor = ProcessMonitor(host: extensionHost) { [unowned self] in config.macosRefresh }
+    lazy var processMonitor = ProcessMonitor(host: extensionHost, interval: { [unowned self] in config.macosRefresh }, dismiss: { [unowned self] in
+        if panel.isVisible { panel.dismiss() }
+    })
     lazy var scriptCommands = ScriptCommands(host: extensionHost, current: { [unowned self] id in
         config.disabledCommands.contains(ScriptCommand.prefix + id) ? nil : config.scripts[id]
     }, dismiss: { [unowned self] in

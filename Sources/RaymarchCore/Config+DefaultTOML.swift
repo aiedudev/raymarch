@@ -200,6 +200,7 @@ extension Config {
     "macos:caffeinate" = "cup.and.saucer"
     "macos:caffeinate_for" = "timer"
     "macos:caffeinate_lid" = "laptopcomputer"
+    "macos:kill" = "xmark.octagon"
     "macos:procs" = "waveform.path.ecg"
     "macos:ports" = "network"
     "raymarch:restart" = "arrow.clockwise"

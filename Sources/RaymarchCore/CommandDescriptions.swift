@@ -21,6 +21,7 @@ public enum CommandDescriptions {
         "snippets:search": "Search, preview, edit and paste text snippets with dynamic placeholders",
         "snippets:create": "Create a new text snippet with an auto-expansion keyword and dynamic placeholders",
         "macos:procs": "Find running processes by name or PID, sorted by CPU use. See memory use and terminate or force kill a process",
+        "macos:kill": "Kill a running process by name, app, or PID (Raycast Kill Process parity): force kill, terminate, kill all instances, sort by CPU or memory",
         "macos:ports": "Find which process uses a listening TCP or UDP port. Search by port number and terminate or force kill its owner",
 
         "transcribe:record": "Dictate: record speech from the microphone and type the text; voice to text, speech recognition",

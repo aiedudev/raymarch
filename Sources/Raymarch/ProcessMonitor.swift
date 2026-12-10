@@ -5,12 +5,24 @@ import RaymarchCore
 @MainActor
 final class ProcessMonitor {
     enum List: String {
-        case procs, ports
+        case kill, procs, ports
 
         var command: String { "macos:\(rawValue)" }
-        var placeholder: String { self == .procs ? "search by name or PID" : "search by port or process" }
-        var emptyMessage: String { self == .procs ? "No matching processes" : "No matching ports" }
-        var symbol: String { self == .procs ? "waveform.path.ecg" : "network" }
+        var placeholder: String {
+            switch self {
+            case .kill: "search processes to kill"
+            case .procs: "search by name or PID"
+            case .ports: "search by port or process"
+            }
+        }
+        var emptyMessage: String { self == .ports ? "No matching ports" : "No matching processes" }
+        var symbol: String {
+            switch self {
+            case .kill: "xmark.octagon"
+            case .procs: "waveform.path.ecg"
+            case .ports: "network"
+            }
+        }
     }
 
     private enum Signal: Int32 {
@@ -33,6 +45,7 @@ final class ProcessMonitor {
         let list: List
         var snapshot: Result<Snapshot, Error>?
         var watch: Task<Void, Never>?
+        var sortOrder: ProcessLists.SortOrder = .cpu
 
         init(_ list: List) { self.list = list }
     }
@@ -48,10 +61,12 @@ final class ProcessMonitor {
 
     private let host: ExtensionHost
     private let interval: () -> Double
+    private let dismiss: () -> Void
 
-    init(host: ExtensionHost, interval: @escaping () -> Double) {
+    init(host: ExtensionHost, interval: @escaping () -> Double, dismiss: @escaping () -> Void) {
         self.host = host
         self.interval = interval
+        self.dismiss = dismiss
     }
 
     func open(_ list: List) {
@@ -105,8 +120,9 @@ final class ProcessMonitor {
         let list = listing.list
         let symbol = host.symbol(list.command, list.symbol)
         switch list {
-        case .procs:
-            let shown = snapshot.processes.filter { $0.matches(typed) }
+        case .kill:
+            let ordered = ProcessLists.sorted(snapshot.processes, by: listing.sortOrder)
+            let shown = ordered.filter { $0.matches(typed) }
             guard !shown.isEmpty else { break }
             let ids = shown.map { "\($0.pid) \($0.identity)" }
             return PanelResults(count: shown.count, selectionIDs: ids) { [unowned self] i in
@@ -115,7 +131,55 @@ final class ProcessMonitor {
                 let bytes = process.residentKiB.multipliedReportingOverflow(by: 1024)
                 let memory = ByteCountFormatter.string(fromByteCount: bytes.overflow ? Int64.max : bytes.partialValue,
                                                        countStyle: .memory)
-                return row(process.name, "\(cpu) · \(memory) · PID \(process.pid)", symbol: symbol,
+                let sortLabel = listing.sortOrder == .cpu ? "Sort by Memory" : "Sort by CPU"
+                let allWithName = snapshot.processes.filter { $0.name == process.name }
+                var extra: [(title: String, keys: [String], run: () -> Void)] = [
+                    (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
+                        instantKill([process], signal: .terminate, listing: listing)
+                    }),
+                ]
+                if allWithName.count > 1 {
+                    extra.append((title: "Kill All \(process.name) (\(allWithName.count))", keys: [], run: { [unowned self] in
+                        instantKill(allWithName, signal: .kill, listing: listing)
+                    }))
+                }
+                extra += [
+                    (title: "Copy Process Name", keys: [], run: { Self.copyToPasteboard(process.name) }),
+                    (title: "Copy Full Path", keys: [], run: { Self.copyToPasteboard(process.path) }),
+                    (title: sortLabel, keys: [], run: { [unowned self] in
+                        listing.sortOrder = listing.sortOrder == .cpu ? .memory : .cpu
+                        host.refresh(list.command)
+                    }),
+                ]
+                var item = PanelItem(
+                    title: process.name,
+                    iconPath: process.appPath,
+                    symbol: process.appPath == nil ? "terminal" : nil,
+                    kind: ItemKind(label: "\(cpu) · \(memory) · PID \(process.pid)", standalone: true),
+                    keepsOpen: false,
+                    copy: (title: "Copy PID", run: { Self.copyToPasteboard(String(process.pid)) }),
+                    launchTitle: "Kill Process",
+                    extraActions: extra
+                ) { [unowned self] in
+                    instantKill([process], signal: .kill, listing: listing)
+                }
+                item.forceKill = { [unowned self] in
+                    instantKill([process], signal: .kill, listing: listing)
+                }
+                return item
+            }
+        case .procs:
+            let ordered = ProcessLists.sorted(snapshot.processes, by: listing.sortOrder)
+            let shown = ordered.filter { $0.matches(typed) }
+            guard !shown.isEmpty else { break }
+            let ids = shown.map { "\($0.pid) \($0.identity)" }
+            return PanelResults(count: shown.count, selectionIDs: ids) { [unowned self] i in
+                let process = shown[i]
+                let cpu = String(format: "%.1f%%", process.cpu)
+                let bytes = process.residentKiB.multipliedReportingOverflow(by: 1024)
+                let memory = ByteCountFormatter.string(fromByteCount: bytes.overflow ? Int64.max : bytes.partialValue,
+                                                       countStyle: .memory)
+                return row(process.name, "\(cpu) · \(memory) · PID \(process.pid)", iconPath: process.appPath, symbol: symbol,
                            target: process, listing: listing, query: query)
             }
         case .ports:
@@ -127,21 +191,42 @@ final class ProcessMonitor {
                 let port = shown[i]
                 let process = processes[port.pid]
                 let title = "\(port.transport.rawValue) \(port.port) · \(port.name)"
-                return row(title, "PID \(port.pid)", symbol: symbol, target: process, listing: listing, query: query)
+                return row(title, "PID \(port.pid)", iconPath: process?.appPath, symbol: symbol, target: process, listing: listing, query: query)
             }
         }
         return PanelResults([message(list.emptyMessage)])
     }
 
-    private func row(_ title: String, _ label: String, symbol: String, target: ProcessLists.RunningProcess?,
+    private func row(_ title: String, _ label: String, iconPath: String?, symbol: String, target: ProcessLists.RunningProcess?,
                      listing: Listing, query: String) -> PanelItem {
-        var item = PanelItem(title: title, iconPath: nil, symbol: symbol,
+        var item = PanelItem(title: title, iconPath: iconPath, symbol: iconPath == nil ? symbol : nil,
                              kind: ItemKind(label: label, standalone: true), keepsOpen: true,
                              launchTitle: "Terminate") { [unowned self] in
             confirm(target, signal: .terminate, listing: listing, query: query)
         }
         item.forceKill = { [unowned self] in confirm(target, signal: .kill, listing: listing, query: query) }
         return item
+    }
+
+    /// Instant Raycast-style kill: sends the signal immediately (elevating via admin dialog only if EPERM)
+    /// and dismisses the panel so reopening Raymarch with ⌘Space always starts in the default root state.
+    private func instantKill(_ targets: [ProcessLists.RunningProcess], signal: Signal, listing: Listing) {
+        listing.snapshot = nil
+        dismiss()
+        Task.detached(priority: .userInitiated) {
+            for target in targets {
+                let first = Self.send(signal, to: target, admin: false)
+                if case .needsAdmin = first {
+                    _ = Self.send(signal, to: target, admin: true)
+                }
+            }
+        }
+    }
+
+    private static func copyToPasteboard(_ text: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
     }
 
     private func confirm(_ target: ProcessLists.RunningProcess?, signal: Signal, listing: Listing, query: String) {
@@ -186,7 +271,7 @@ final class ProcessMonitor {
                     switch result {
                     case .sent:
                         listing.snapshot = nil
-                        back()
+                        dismiss()
                         return
                     case .needsAdmin:
                         state.step = .administrator

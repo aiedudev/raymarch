@@ -64,6 +64,9 @@ extension AppDelegate {
                 Caffeinate.toggleLidClosed()
                 if panel.isVisible { panel.updateResults() }
             },
+            Command(id: "macos:kill", title: "macos:kill", keepsOpen: true) { [unowned self] in
+                processMonitor.open(.kill)
+            },
             Command(id: "macos:procs", title: "macos:procs", keepsOpen: true) { [unowned self] in
                 processMonitor.open(.procs)
             },

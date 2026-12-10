@@ -44,7 +44,24 @@ import Testing
         #expect(defaults.macosRefresh == 2)
         #expect(defaults.commandSymbols["macos:procs"] == "waveform.path.ecg")
         #expect(defaults.commandSymbols["macos:ports"] == "network")
+        #expect(defaults.commandSymbols["macos:kill"] == "xmark.octagon")
         #expect(try Config.parse("[macos]\nrefresh = 5.5").macosRefresh == 5.5)
         #expect(throws: ConfigError.self) { try Config.parse("[macos]\nrefresh = 0") }
+    }
+
+    @Test func extractsAppPathAndSortsByMemory() {
+        let output = """
+               42  10.2  16000 Wed Dec  9 18:43:00 2026     /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+               31 240.0  12288 Wed Dec  9 18:43:01 2026     /usr/bin/python3
+               10   1.0  64000 Wed Dec  9 18:43:02 2026     /Applications/Zed.app/Contents/MacOS/zed
+            """
+        let rows = ProcessLists.processes(output)
+        let chrome = rows.first { $0.pid == 42 }
+        let py = rows.first { $0.pid == 31 }
+        #expect(chrome?.appPath == "/Applications/Google Chrome.app")
+        #expect(chrome?.path == "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        #expect(py?.appPath == nil)
+        #expect(ProcessLists.sorted(rows, by: .memory).map(\.pid) == [10, 42, 31])
+        #expect(ProcessLists.sorted(rows, by: .cpu).map(\.pid) == [31, 42, 10])
     }
 }

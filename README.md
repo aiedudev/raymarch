@@ -12,6 +12,7 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 - **Snippets (`[extensions.snippets]`):** Raycast-style text snippets with an in-panel two-column GUI editor, plain-text TOML config (`~/.config/raymarch/snippets.toml`) with live reload, dynamic placeholders, and global keyword auto-expansion.
 - **Timed & lid-closed Caffeinate:** Extends `macos:caffeinate` with presets, custom duration input, a live menu bar countdown, and a lid-closed awake toggle.
 - **Multi-agent `self_modify` & `home_agent` (`raymarch:pick_agent`):** Choose per-task or default coding agents (`agy` / Antigravity, `claude`, `codex`, `pi`, `gemini`, `opencode`) with per-CLI flag mapping.
+- **Raycast-style Kill Process (`macos:kill`):** Instant process killer with real app icons, CPU/memory sorting, Kill All Instances, Copy PID/Name/Path, and automatic dismissal back to the default root launcher state on reopen.
 - **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
 
 ### Bring Your Own Model / Agent (BYOM)
@@ -31,6 +32,7 @@ Raymarch ships with **no bundled AI accounts, subscriptions, or proprietary clou
 | `macos:caffeinate_for` | keep awake with presets or custom durations (`25m`, `1h30m`, `1:30`, `until 5pm`), live menu bar countdown, and lid-closed toggle |
 | `macos:caffeinate_lid` | toggles keeping the MacBook awake with the lid closed via `pmset -a disablesleep` (auto-restored on stop, timer expiry, or quit) |
 | `raymarch:pick_agent` | sets the default coding agent (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) for `self_modify` and `home_agent` (also selectable per-task) |
+| `macos:kill` | Raycast-style Kill Process: real app icons, instant `SIGKILL` on Enter (dismisses to root so ⌘Space reopens clean), `⌘C` copies PID, `⌘K` for Terminate / Kill All / Copy Name & Path / Sort by CPU or Memory |
 
 **Snippets placeholders:** `{date}`, `{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`.
 

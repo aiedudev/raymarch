@@ -1,16 +1,47 @@
 import Foundation
 
 public enum ProcessLists {
+    public enum SortOrder: Sendable {
+        case cpu, memory
+    }
+
     public struct RunningProcess: Sendable {
         public let pid: Int32
         public let name: String
+        /// Full executable path as reported by `ps` (`comm`).
+        public let path: String
         public let cpu: Double
         public let residentKiB: Int64
         /// The start time and command as printed by ps. A second read can detect a reused PID.
         public let identity: String
 
+        /// The enclosing `.app` bundle path when this process belongs to a macOS app, for showing its real icon.
+        public var appPath: String? {
+            if let range = path.range(of: ".app/") {
+                return String(path[..<range.upperBound].dropLast())
+            }
+            if path.hasSuffix(".app") { return path }
+            return nil
+        }
+
         public func matches(_ query: String) -> Bool {
-            query.isEmpty || name.localizedCaseInsensitiveContains(query) || String(pid).contains(query)
+            query.isEmpty
+                || name.localizedCaseInsensitiveContains(query)
+                || path.localizedCaseInsensitiveContains(query)
+                || String(pid).contains(query)
+        }
+    }
+
+    public static func sorted(_ processes: [RunningProcess], by order: SortOrder) -> [RunningProcess] {
+        switch order {
+        case .cpu:
+            processes.sorted { lhs, rhs in
+                lhs.cpu == rhs.cpu ? lhs.pid < rhs.pid : lhs.cpu > rhs.cpu
+            }
+        case .memory:
+            processes.sorted { lhs, rhs in
+                lhs.residentKiB == rhs.residentKiB ? lhs.pid < rhs.pid : lhs.residentKiB > rhs.residentKiB
+            }
         }
     }
 
@@ -42,7 +73,7 @@ public enum ProcessLists {
             let command = startAndCommand[5].trimmingCharacters(in: .whitespaces)
             let name = (command as NSString).lastPathComponent
             guard !name.isEmpty else { return nil }
-            return RunningProcess(pid: pid, name: name, cpu: cpu, residentKiB: residentKiB, identity: identity)
+            return RunningProcess(pid: pid, name: name, path: command, cpu: cpu, residentKiB: residentKiB, identity: identity)
         }.sorted { lhs, rhs in
             lhs.cpu == rhs.cpu ? lhs.pid < rhs.pid : lhs.cpu > rhs.cpu
         }
