@@ -1,0 +1,231 @@
+import AppKit
+import RaymarchCore
+
+extension AppDelegate {
+    /// Something the apps mode lists: an app or a built-in command.
+    enum Hit {
+        case app(AppEntry)
+        case command(Command)
+    }
+
+    /// Everything the apps mode searches, prepared once per change to the apps or the config rather
+    /// than on every keystroke: the hits, their usage keys and a search index over their names.
+    struct Catalog {
+        let hits: [Hit]
+        /// Usage keys, "app:<path>" or "command:<id>".
+        let keys: [String]
+        let indexByKey: [String: Int]
+        /// The name shown for each hit, which the index searches.
+        let names: [String]
+        let index: SearchIndex
+        /// Usage bonus per hit, and the order of the list with nothing typed. Usage decays over days,
+        /// so these are worked out again only after a launch or once they are a minute old.
+        var boosts: [Int] = []
+        var unfiltered: [Int] = []
+        var rankedAt = Date.distantPast
+        /// The row for each hit, made the first time it is shown and kept until the catalog is rebuilt.
+        let rows = Rows()
+
+        final class Rows {
+            var made: [Int: PanelItem] = [:]
+        }
+    }
+
+    func catalog(at now: Date) -> Catalog {
+        var c = catalogStore ?? {
+            let hits = commands.map(Hit.command) + apps.map(Hit.app)
+            let names = hits.map { switch $0 { case .app(let a): a.name; case .command(let c): c.title } }
+            let searchNames = zip(hits, names).map { hit, name -> String in
+                guard case .command(let command) = hit, command.id.hasPrefix(ScriptCommand.prefix) else { return name }
+                return name + " " + command.id
+            }
+            let keys = hits.map { switch $0 { case .app(let a): "app:" + a.path; case .command(let c): "command:" + c.id } }
+            let indexByKey = Swift.Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            return Catalog(hits: hits, keys: keys, indexByKey: indexByKey,
+                           names: names, index: SearchIndex(names: searchNames))
+        }()
+        if now.timeIntervalSince(c.rankedAt) > 60 || now < c.rankedAt {
+            let ranked = config.search.rankByUsage
+            c.boosts = ranked ? c.keys.map { usage.boost($0, at: now) } : []
+            c.unfiltered = ranked ? usage.sorted(Array(c.hits.indices), at: now) { c.keys[$0] } : Array(c.hits.indices)
+            c.rankedAt = now
+            catalogStore = c
+        }
+        return c
+    }
+
+    /// Whether a query is only whitespace. Any visible ASCII character settles it without trimming.
+    static func isBlank(_ q: String) -> Bool {
+        if q.utf8.contains(where: { $0 > 0x20 && $0 < 0x7F }) { return false }
+        return q.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    var appsMode: PanelMode {
+        PanelMode(name: "apps", placeholder: config.appearance.placeholder) { [unowned self] q in
+            let catalog = catalog(at: Date())
+            let blank = Self.isBlank(q)
+            let found = blank ? (config.search.expanded ? catalog.unfiltered : []) : catalog.index.rank(q, boost: catalog.boosts)
+            rootFound = found
+            rootExtra = []
+            var lead = activeExtensions.flatMap { $0.lead(for: q) }
+            let useAliases = config.search.linkAliases
+            // "alias address" gives the address an alias when it is saved.
+            let aliased = lead.isEmpty && useAliases ? SavedLinks.aliased(from: q) : nil
+            let typed = lead.isEmpty ? aliased?.url ?? WebAddress.url(from: q) : nil
+            var first = typed?.absoluteString
+            if let typed { lead = [urlItem(typed, alias: aliased?.alias)] }
+            // The link with exactly the typed alias is first, so Enter opens it.
+            else if lead.isEmpty, useAliases, let link = links.link(aliased: q), let url = URL(string: link) {
+                lead = [urlItem(url, saved: true)]
+                first = link
+            }
+            // Saved links matching the text come after the apps and commands; the typed address is already first.
+            let saved = blank ? [] : links.matching(q, aliases: useAliases).filter { $0 != first }.compactMap { link in
+                URL(string: link).map { urlItem($0, saved: true) }
+            }
+            let trail = blank ? [] : saved + activeExtensions.flatMap { $0.trail(for: q) } + activeExtensions.flatMap { $0.last(for: q) }
+                + fallbackRows(catalog, typed: q, except: found)
+            return PanelResults(count: lead.count + found.count + trail.count) { [unowned self] i in
+                if i < lead.count { return lead[i] }
+                if i >= lead.count + found.count { return trail[i - lead.count - found.count] }
+                let hit = found[i - lead.count]
+                return row(catalog, hit)
+            }
+        }
+    }
+
+    /// search.fallbacks: the rows of its commands, for the end of the list. A command already in `found`
+    /// (the text matches it) has its row there, so it gets none here.
+    private func fallbackRows(_ catalog: Catalog, typed: String, except found: [Int]) -> [PanelItem] {
+        var seen = Set<Int>()
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return config.search.fallbacks.compactMap { id in
+            guard let hit = catalog.indexByKey["command:" + id], seen.insert(hit).inserted,
+                  !found.contains(hit), !rootExtra.contains(hit) else { return nil }
+            return item(for: catalog.hits[hit], key: catalog.keys[hit], typed: text)
+        }
+    }
+
+    /// The row of a catalog hit, kept until the catalog is rebuilt. A command whose symbol shows its
+    /// state gets a new row each time, so the symbol is current.
+    private func row(_ catalog: Catalog, _ hit: Int) -> PanelItem {
+        if let row = catalog.rows.made[hit] { return row }
+        let row = item(for: catalog.hits[hit], key: catalog.keys[hit])
+        if case .command(let c) = catalog.hits[hit], c.stateSymbol != nil { return row }
+        catalog.rows.made[hit] = row
+        return row
+    }
+
+    /// ExtensionHost.catalogRows.
+    func catalogRows(_ keys: [String], limit: Int) -> [PanelItem] {
+        guard limit > 0, !keys.isEmpty else { return [] }
+        let catalog = catalog(at: Date())
+        var rows: [PanelItem] = []
+        for key in keys where rows.count < limit {
+            guard let hit = catalog.indexByKey[key], !rootFound.contains(hit), rootExtra.insert(hit).inserted else { continue }
+            rows.append(row(catalog, hit))
+        }
+        return rows
+    }
+
+    /// Where the app that defines suggested shortcuts from `source` is installed, looked up once.
+    private func badgePath(_ source: ShortcutSource) -> String? {
+        guard let id = source.appBundleID else { return nil }
+        if let hit = badgePaths[id] { return hit }
+        let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.path
+        badgePaths[id] = path
+        return path
+    }
+
+    /// The row for an app or a command; `key` is what a launch is counted under. With `typed` (a fallback
+    /// row), a command that takes text gets that text, and closes the launcher itself if it should.
+    private func item(for hit: Hit, key: String, typed: String? = nil) -> PanelItem {
+        switch hit {
+        case .app(let entry):
+            var row = PanelItem(title: entry.name, iconPath: entry.path, kind: .application,
+                             shortcut: hotkey(for: .app(entry.name))?.symbols ?? appShortcuts[entry.path]?.keys,
+                             // A suggested shortcut is marked with the icon of the app that defines it.
+                             shortcutBadge: hotkey(for: .app(entry.name)) == nil ? appShortcuts[entry.path].flatMap { badgePath($0.source) } : nil,
+                             hotkeyTarget: .app(entry.name), restoresFocus: false,
+                             quit: { Self.control(entry, $0) },
+                             isRunning: { RunningApps.shared.isRunning(entry.path) }) { [unowned self] in
+                NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: entry.path),
+                                                   configuration: NSWorkspace.OpenConfiguration())
+                recordLaunch(key)
+            }
+            if uninstallOn, UninstallExtension.offers(entry.path) {
+                row.uninstall = { [unowned self] in uninstaller.review(path: entry.path, name: entry.name) }
+            }
+            return row
+        case .command(let c):
+            var row = PanelItem(title: c.title, iconPath: nil,
+                             symbol: c.stateSymbol?() ?? config.commandSymbols[c.id] ?? c.defaultSymbol ?? "?",
+                             kind: .command,
+                             shortcut: (hotkey(for: .command(c.id)) ?? config.launcherHotkeys[c.id])?.symbols,
+                             hotkeyTarget: .command(c.id),
+                             keepsOpen: c.keepsOpen || (typed != nil && c.withText != nil)) { [unowned self] in
+                recordLaunch(key)
+                if let typed, let withText = c.withText { withText(typed) } else { c.run() }
+            }
+            row.disable = { [unowned self] in disableCommand(c.id) }
+            return row
+        }
+    }
+
+    /// A typed web address, or a saved link; choosing it opens the address in the default browser.
+    /// The save_link keybind saves a typed address and removes a saved one; with `alias` (typed before
+    /// the address) it saves the address with that alias, or gives a saved one the alias.
+    private func urlItem(_ url: URL, saved: Bool = false, alias: String? = nil) -> PanelItem {
+        let link = url.absoluteString
+        let shown = alias ?? (config.search.linkAliases ? links.aliases[link] : nil)
+        var item = PanelItem(title: shown.map { $0 + " — " + link } ?? link, iconPath: nil,
+                             symbol: saved ? config.commandSymbols["link"] ?? "link" : config.commandSymbols["url"] ?? "globe",
+                             kind: saved ? .link : .url, restoresFocus: false) {
+            NSWorkspace.shared.open(url)
+        }
+        let known = links.contains(link)
+        let remove = known && alias == nil
+        let favicons = config.search.linkFavicons
+        if known, favicons { item.image = linkIcons.image(for: link) }
+        item.saveLink = (remove ? "Remove Link" : known ? "Set Alias" : "Save Link", { [unowned self] in
+            if remove { links.remove(link) } else { links.add(link, alias: alias) }
+            do { try links.save(to: SavedLinks.storeURL) } catch {
+                NSLog("raymarch: could not save links: \(error)")
+                return "Could not save links"
+            }
+            if favicons {
+                if remove { linkIcons.forget(link, remaining: links.entries) } else if linkIcons.image(for: link) == nil { linkIcons.fetch(link) }
+            }
+            return (remove ? "Removed " : "Saved ") + (alias.map { $0 + " — " } ?? "") + link
+        })
+        if known, config.search.linkAliases {
+            item.setAlias = { [unowned self] in panel.present(aliasMode(link)) }
+        }
+        return item
+    }
+
+    /// Takes an alias for a saved link: Enter on the typed text sets it, and the root search opens with
+    /// the alias typed, the link first. With nothing typed, Enter removes the alias the link has.
+    private func aliasMode(_ link: String) -> PanelMode {
+        PanelMode(name: "link-alias", placeholder: "alias for \(link)") { [unowned self] q in
+            let alias = q.trimmingCharacters(in: .whitespaces)
+            let current = links.aliases[link]
+            if !alias.isEmpty { return PanelResults([aliasRow("Set alias: \(alias)", "checkmark", link, alias)]) }
+            if let current { return PanelResults([aliasRow("Remove alias: \(current)", "xmark", link, nil)]) }
+            return PanelResults([PanelItem(title: "Type an alias for \(link)", iconPath: nil, symbol: "link", keepsOpen: true) {}])
+        } onClose: { [unowned self] in
+            panel.present(appsMode)
+        }
+    }
+
+    /// A row in the alias view: Enter sets or removes the link's alias and goes back to the root search.
+    private func aliasRow(_ title: String, _ symbol: String, _ link: String, _ new: String?) -> PanelItem {
+        PanelItem(title: title, iconPath: nil, symbol: symbol, kind: .link, keepsOpen: true) { [unowned self] in
+            links.setAlias(new, for: link)
+            do { try links.save(to: SavedLinks.storeURL) } catch {
+                NSLog("raymarch: could not save links: \(error)")
+            }
+            panel.present(appsMode, query: new ?? SavedLinks.name(link))
+        }
+    }
+}

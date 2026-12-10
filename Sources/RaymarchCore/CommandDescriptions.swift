@@ -4,6 +4,10 @@ import Foundation
 /// tells a model little, so "keep awake" or "prevent sleep" would not find it. Each text says what the
 /// command does and the other words people use for it.
 public enum CommandDescriptions {
+    public static func script(name: String) -> String {
+        "Run \(name), a user-defined shell command"
+    }
+
     public static let all: [String: String] = [
         "pick_color": "Pick a color from anywhere on the screen with an eyedropper and copy its hex code",
         "color_history": "Show the colors picked before; color palette history",
@@ -16,6 +20,8 @@ public enum CommandDescriptions {
         "macos:caffeinate_lid": "Toggle allowing caffeinate to keep the MacBook awake even when the lid is closed (disables clamshell sleep)",
         "snippets:search": "Search, preview, edit and paste text snippets with dynamic placeholders",
         "snippets:create": "Create a new text snippet with an auto-expansion keyword and dynamic placeholders",
+        "macos:procs": "Find running processes by name or PID, sorted by CPU use. See memory use and terminate or force kill a process",
+        "macos:ports": "Find which process uses a listening TCP or UDP port. Search by port number and terminate or force kill its owner",
 
         "transcribe:record": "Dictate: record speech from the microphone and type the text; voice to text, speech recognition",
         "transcribe:record_send": "Dictate a message: record speech, type the text and press return to send it",
@@ -36,9 +42,12 @@ public enum CommandDescriptions {
         "system_settings:search": "Open a pane of System Settings; macOS preferences, control panel",
         "menu_bar:search": "Search and click the menu items of the front app; run a menu command",
         "keepassxc:search": "Search the KeePassXC password database and copy a password",
+        "symbols:emoji": "Find and insert emoji. Search for smileys, faces, hearts, animals, food, flags and gestures to paste or copy",
+        "symbols:unicode": "Find and insert Unicode characters and symbols. Search for arrows, math, currency, keyboard keys, box drawing, Greek letters and special characters by name or code point",
         "clipboard:history": "Show what was copied before; clipboard history, paste an old copy",
         "clipboard:typewrite": "Type the copied text as key presses, for places where paste does not work",
         "wifi:join": "Join a Wi-Fi network; connect to wireless internet, list networks",
+        "bluetooth:devices": "List paired Bluetooth devices and battery levels. Connect or disconnect wireless headphones, keyboards, mice and other accessories",
 
         "passwords:search": "Find a saved password and copy it; login credentials, password manager",
         "passwords:username": "Find a saved login and copy its username or email",

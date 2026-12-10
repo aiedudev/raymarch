@@ -1,0 +1,75 @@
+import Foundation
+
+public enum ProcessLists {
+    public struct RunningProcess: Sendable {
+        public let pid: Int32
+        public let name: String
+        public let cpu: Double
+        public let residentKiB: Int64
+        /// The start time and command as printed by ps. A second read can detect a reused PID.
+        public let identity: String
+
+        public func matches(_ query: String) -> Bool {
+            query.isEmpty || name.localizedCaseInsensitiveContains(query) || String(pid).contains(query)
+        }
+    }
+
+    public struct ListeningPort: Hashable, Sendable {
+        public let pid: Int32
+        public let name: String
+        public let transport: Transport
+        public let port: UInt16
+
+        public enum Transport: String, Sendable { case tcp = "TCP", udp = "UDP" }
+
+        public func matches(_ query: String) -> Bool {
+            if query.isEmpty { return true }
+            if let number = UInt16(query) { return port == number }
+            return name.localizedCaseInsensitiveContains(query) || transport.rawValue.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    /// Parses ps -axww -o pid=,pcpu=,rss=,lstart=,comm= in the C locale.
+    public static func processes(_ output: String) -> [RunningProcess] {
+        output.split(whereSeparator: \.isNewline).compactMap { line -> RunningProcess? in
+            let fields = line.split(maxSplits: 3, whereSeparator: \.isWhitespace)
+            guard fields.count == 4, let pid = Int32(fields[0]), pid > 0,
+                  let cpu = Double(fields[1]), cpu.isFinite, cpu >= 0,
+                  let residentKiB = Int64(fields[2]), residentKiB >= 0 else { return nil }
+            let identity = fields[3].trimmingCharacters(in: .whitespaces)
+            let startAndCommand = identity.split(maxSplits: 5, whereSeparator: \.isWhitespace)
+            guard startAndCommand.count == 6 else { return nil }
+            let command = startAndCommand[5].trimmingCharacters(in: .whitespaces)
+            let name = (command as NSString).lastPathComponent
+            guard !name.isEmpty else { return nil }
+            return RunningProcess(pid: pid, name: name, cpu: cpu, residentKiB: residentKiB, identity: identity)
+        }.sorted { lhs, rhs in
+            lhs.cpu == rhs.cpu ? lhs.pid < rhs.pid : lhs.cpu > rhs.cpu
+        }
+    }
+
+    /// Parses lsof -F0pcPn. Each process or file ends with a newline, and each field with a NUL.
+    /// Collapse sockets that have the same transport, port and owner (e.g. IPv4 and IPv6).
+    public static func listeningPorts(_ output: String) -> [ListeningPort] {
+        var ports: Set<ListeningPort> = []
+        var pid: Int32?
+        var name: String?
+        for record in output.split(separator: "\n") {
+            let fields = record.split(separator: "\0")
+            guard let first = fields.first else { continue }
+            if first.first == "p" {
+                pid = Int32(first.dropFirst())
+                name = fields.first(where: { $0.first == "c" }).map { String($0.dropFirst()) }
+                continue
+            }
+            guard first.first == "f", let pid, pid > 0, let name, !name.isEmpty,
+                  let proto = fields.first(where: { $0.first == "P" }),
+                  let transport = ListeningPort.Transport(rawValue: String(proto.dropFirst())),
+                  let endpoint = fields.first(where: { $0.first == "n" }),
+                  !endpoint.contains("->"), let colon = endpoint.lastIndex(of: ":"),
+                  let port = UInt16(endpoint[endpoint.index(after: colon)...]), port > 0 else { continue }
+            ports.insert(ListeningPort(pid: pid, name: name, transport: transport, port: port))
+        }
+        return ports.sorted { ($0.port, $0.transport.rawValue, $0.pid, $0.name) < ($1.port, $1.transport.rawValue, $1.pid, $1.name) }
+    }
+}

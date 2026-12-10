@@ -15,8 +15,8 @@ final class SemanticExtension: LauncherExtension {
 
     private var store = EmbeddingStore()
     private var loaded = false
-    /// The catalog keys the index was made for.
-    private var synced: [String] = []
+    /// The catalog keys and names the index was made for.
+    private var synced: (keys: [String], names: [String]) = ([], [])
     private var syncing: Task<Void, Never>?
     /// Apps and commands apart: Embeddings.rank judges each group alone.
     private var groups: [[(key: String, vector: [Float])]] = []
@@ -53,7 +53,7 @@ final class SemanticExtension: LauncherExtension {
         syncing = nil
         asking?.task.cancel()
         asking = nil
-        synced = []
+        synced = ([], [])
         groups = []
         answers = [:]
         last = []
@@ -64,7 +64,7 @@ final class SemanticExtension: LauncherExtension {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard limit > 0, text.count >= minChars, !host.warming() else { return [] }
         let catalog = host.catalog()
-        if catalog.keys != synced, syncing == nil, Date() >= retryAt { sync(catalog.keys, catalog.names) }
+        if catalog != synced, syncing == nil, Date() >= retryAt { sync(catalog.keys, catalog.names) }
         guard !groups.isEmpty else { return [] }
         if let ranked = answers[text] { last = ranked } else { ask(text) }
         return host.catalogRows(last, limit)
@@ -79,7 +79,11 @@ final class SemanticExtension: LauncherExtension {
             let kept = await Task.detached(priority: .utility) { try? EmbeddingStore.load(from: EmbeddingStore.storeURL) }.value
             let texts = await Task.detached(priority: .userInitiated) {
                 zip(keys, names).map { key, name -> String in
-                    guard key.hasPrefix("app:") else { return Embeddings.commandDocument(id: String(key.dropFirst("command:".count)), model: model) }
+                    guard key.hasPrefix("app:") else {
+                        let id = String(key.dropFirst("command:".count))
+                        let description = id.hasPrefix(ScriptCommand.prefix) ? CommandDescriptions.script(name: name) : nil
+                        return Embeddings.commandDocument(id: id, model: model, description: description)
+                    }
                     let plist = URL(fileURLWithPath: String(key.dropFirst(4))).appendingPathComponent("Contents/Info.plist")
                     return Embeddings.appDocument(name: name, info: NSDictionary(contentsOf: plist) as? [String: Any] ?? [:], model: model)
                 }
@@ -118,7 +122,7 @@ final class SemanticExtension: LauncherExtension {
             groups = [apps, commands]
             answers = [:]
             // After a failure `synced` stays as it was, so the next search past retryAt tries again.
-            if !failed { synced = keys }
+            if !failed { synced = (keys, names) }
             syncing = nil
             host.refresh("apps")
         }

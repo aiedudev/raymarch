@@ -168,9 +168,11 @@ public struct TOMLParser {
             advance()
             if c == "\"" { return s }
             if c == "\\" {
-                guard let e = peek else { throw fail("unterminated string") }
+                guard let e = peek, e != "\n" else { throw fail("unterminated string") }
                 advance()
                 switch e {
+                case "b": s.append("\u{8}")
+                case "f": s.append("\u{C}")
                 case "n": s.append("\n")
                 case "t": s.append("\t")
                 case "r": s.append("\r")
@@ -179,7 +181,11 @@ public struct TOMLParser {
                 case "u", "U":
                     let n = e == "u" ? 4 : 8
                     var hex = ""
-                    for _ in 0..<n { guard let h = peek else { break }; hex.append(h); advance() }
+                    for _ in 0..<n {
+                        guard let h = peek, h.isHexDigit else { throw fail("invalid unicode escape") }
+                        hex.append(h)
+                        advance()
+                    }
                     guard let code = UInt32(hex, radix: 16), let scalar = Unicode.Scalar(code) else {
                         throw fail("invalid unicode escape")
                     }

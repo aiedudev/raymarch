@@ -32,6 +32,16 @@ struct PanelPrompt {
         Self.lines(info).map { PanelItem(title: $0, iconPath: nil, symbol: "info.circle", keepsOpen: true) {} }
     }
 
+    func confirm(_ title: String, button: String, symbol: String, cancel: (() -> Void)? = nil,
+                 done: @escaping () -> Void) {
+        host.show(PanelMode(name: Self.modeName, placeholder: "confirm") { _ in
+            PanelResults([PanelItem(title: title, iconPath: nil, symbol: symbol,
+                                    kind: ItemKind(label: button, standalone: true), keepsOpen: true, action: done)])
+        } onClose: {
+            if let cancel { cancel() } else { host.root("") }
+        }, "")
+    }
+
     /// Asks for the fields in order. Enter takes the typed text; after the last field 'done' gets them all.
     /// 'cancel' runs on close; without it close goes to the root search.
     func ask(_ title: String, _ info: String = "", _ fields: [Field], button: String, symbol: String = "lock",

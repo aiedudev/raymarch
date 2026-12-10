@@ -45,16 +45,18 @@ public enum FileSearch {
     /// changed most recently, then shorter names.
     public static func rank(_ hits: [Hit], for text: String) -> [Hit] {
         let typed = text.trimmingCharacters(in: .whitespaces).lowercased()
-        func key(_ h: Hit) -> (Bool, Date, Date, Int) {
-            (h.name.lowercased().hasPrefix(typed), h.lastUsed ?? .distantPast, h.modified ?? .distantPast, -h.name.count)
+        guard hits.count > 1 else { return hits }
+        let ranked = hits.map { hit in
+            let name = hit.name
+            return (hit: hit, prefix: name.lowercased().hasPrefix(typed), used: hit.lastUsed ?? .distantPast,
+                    modified: hit.modified ?? .distantPast, length: name.count)
         }
-        return hits.sorted { a, b in
-            let x = key(a), y = key(b)
-            if x.0 != y.0 { return x.0 }
-            if x.1 != y.1 { return x.1 > y.1 }
-            if x.2 != y.2 { return x.2 > y.2 }
-            return x.3 > y.3
-        }
+        return ranked.sorted { a, b in
+            if a.prefix != b.prefix { return a.prefix }
+            if a.used != b.used { return a.used > b.used }
+            if a.modified != b.modified { return a.modified > b.modified }
+            return a.length < b.length
+        }.map { $0.hit }
     }
 
     /// Whether a name still matches typed text by the same rule as the query: each word starts a word
@@ -70,7 +72,7 @@ public enum FileSearch {
         }
         return text.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy { word in
             let w = Array(word)
-            return starts.contains { s in s + w.count <= lower.count && Array(lower[s..<s + w.count]) == w }
+            return starts.contains { s in s + w.count <= lower.count && lower[s..<s + w.count].elementsEqual(w) }
         }
     }
 

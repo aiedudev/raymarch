@@ -119,14 +119,13 @@ final class PasswordsExtension: LauncherExtension {
                     PanelItem(title: "Import from Apple Passwords", iconPath: nil, symbol: "apple.logo", keepsOpen: true) { [unowned self] in importApplePasswords() },
                 ])
             }
-            let shown = q.trimmingCharacters(in: .whitespaces).isEmpty ? entries
-                : Fuzzy.rank(q, entries, limit: .max, name: { $0.title + " " + $0.username })
+            let shown = PasswordList.search(q, entries: entries, title: \.title, username: \.username)
             let wanted = field
             // A row shows what Enter pastes.
             let symbol = wanted == .password ? "key" : "person"
             return PanelResults(count: shown.count) { [unowned self] i in
                 let e = shown[i]
-                let title = !e.title.isEmpty ? e.title : !e.url.isEmpty ? e.url : e.username
+                let title = PasswordList.entryTitle(e.title, url: e.url, username: e.username)
                 let text = wanted == .password ? e.password : e.username
                 var item = PanelItem(title: title, iconPath: nil, symbol: symbol,
                                      kind: e.username.isEmpty || e.username == title ? .password : ItemKind(label: e.username, standalone: true)) { [unowned self] in
@@ -483,15 +482,14 @@ final class PasswordsExtension: LauncherExtension {
         let list = f.entries.compactMap { vault.entry($0.id) }
         guard !list.isEmpty else { showAudit(back); return }
         // Each distinct password gets a letter, so the details say which entries have the same one.
-        var letters: [String: String] = [:]
-        for e in list where letters[e.password] == nil { letters[e.password] = String(UnicodeScalar(UInt8(65 + letters.count % 26))) }
+        let letters = PasswordList.auditLetters(list.map(\.password))
         let dates = RelativeDateTimeFormatter()
         func when(_ ms: Int64) -> String { dates.localizedString(for: Date(timeIntervalSince1970: Double(ms) / 1000), relativeTo: Date()) }
         host.show(PanelMode(name: Self.findingName, placeholder: "\(f.kind.title): \(f.subject)", search: { [unowned self] _ in
             PanelResults(count: list.count) { [unowned self] i in
                 let e = list[i]
                 let use = vault.use(e.id)
-                let name = !e.title.isEmpty ? e.title : !e.url.isEmpty ? e.url : e.username
+                let name = PasswordList.entryTitle(e.title, url: e.url, username: e.username)
                 var label = use.last.map { "filled " + when($0) } ?? "changed " + when(e.modified)
                 if list.count > 1, f.kind != .reused { label = (i == 0 ? "likely current · " : "likely old · ") + label }
                 var item = PanelItem(title: e.username.isEmpty || e.username == name ? name : "\(name) · \(e.username)", iconPath: nil,
@@ -671,9 +669,7 @@ final class PasswordsExtension: LauncherExtension {
                 let (v, e) = shown[i]
                 let name = !e.title.isEmpty ? e.title : e.username
                 let when = dates.localizedString(for: Date(timeIntervalSince1970: Double(v.last) / 1000), relativeTo: Date())
-                var title = v.url
-                for prefix in ["https://", "http://"] where title.hasPrefix(prefix) { title.removeFirst(prefix.count) }
-                if title.hasSuffix("/") { title.removeLast() }
+                let title = PasswordList.siteTitle(v.url)
                 return PanelItem(title: title, iconPath: nil, symbol: "link", kind: ItemKind(label: "\(name) · \(when)", standalone: true),
                                  restoresFocus: false) {
                     if let url = URL(string: v.url) { NSWorkspace.shared.open(url) }

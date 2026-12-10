@@ -15,6 +15,7 @@ struct Command {
     /// Run instead of `run`, with the text typed in the root search, by the command's hotkey (launcher
     /// or global). The launcher stays open for it, so it closes the launcher itself if it should.
     var withText: ((String) -> Void)? = nil
+    var defaultSymbol: String? = nil
     let run: () -> Void
 }
 

@@ -24,7 +24,7 @@ public struct KeyCombo: Hashable, CustomStringConvertible {
     }
 
     public init(parsing string: String) throws {
-        let parts = string.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        let parts = string.lowercased().split(separator: "+", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
         guard let keyName = parts.last, let code = KeyCombo.keyCodes[keyName] else {
             throw ConfigError("unknown key in '\(string)'")
         }

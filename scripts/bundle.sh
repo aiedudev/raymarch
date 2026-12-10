@@ -22,6 +22,7 @@ BIN="$(swift build -c release --show-bin-path)/raymarch"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/raymarch"
+cp assets/Unicode-LICENSE.txt "$APP/Contents/Resources/"
 
 # Draw the icon described by [icon] in the user's config.
 ICONSET=$(mktemp -d)/AppIcon.iconset
@@ -49,6 +50,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSAppleEventsUsageDescription</key><string>Raymarch controls Spotify playback for the Spotify commands and reads the Finder selection for Taildrop, and has Finder empty the Trash for macos:empty_trash.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Raymarch uses Bluetooth to list paired devices and connect or disconnect them.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocationUsageDescription</key><string>Raymarch needs your location only because macOS gives Wi-Fi network names to apps with it, for the wifi commands.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>Raymarch needs your location only because macOS gives Wi-Fi network names to apps with it, for the wifi commands.</string>
