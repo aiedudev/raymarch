@@ -37,11 +37,18 @@ enum Keychain {
         saveData(Data(secret.utf8), service: service, account: account)
     }
 
-    /// Reads an existing 256-bit key from the keychain, or creates and stores a new one.
+    /// Reads an existing 256-bit key from the keychain, or creates and stores a new one only when absent.
+    /// Returns nil without modifying the keychain if access is locked, denied, or otherwise unavailable.
     static func symmetricKey(service: String, account: String) -> SymmetricKey? {
-        if let data = readData(service: service, account: account), data.count == 32 {
+        var q = query(service, account)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecSuccess, let data = out as? Data, data.count == 32 {
             return SymmetricKey(data: data)
         }
+        guard status == errSecItemNotFound else { return nil }
         let key = SymmetricKey(size: .bits256)
         let raw = key.withUnsafeBytes { Data($0) }
         guard saveData(raw, service: service, account: account) else { return nil }

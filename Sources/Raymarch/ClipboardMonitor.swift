@@ -89,6 +89,12 @@ final class ClipboardMonitor {
         start()
     }
 
+    /// Retries loading persisted history when persistence is enabled but previously failed (e.g. keychain locked).
+    func retryPersistenceIfNeeded() {
+        guard persist && !persistenceReady else { return }
+        _ = tryEnablePersistence(maxItems: history.limit)
+    }
+
     /// Loads persisted history with the keychain key, migrates legacy plaintext images, and encrypts
     /// any temporary images copied before persistence was ready. Leaves on-disk files untouched on failure.
     @discardableResult
