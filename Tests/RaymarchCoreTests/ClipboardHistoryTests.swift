@@ -217,4 +217,67 @@ import Testing
         #expect(try ClipboardHistory.decrypt(sealed, using: key) == pngHeader)
         #expect(try ClipboardHistory.decrypt(pngHeader, using: key) == pngHeader)
     }
+
+    @Test func failedDecryptionLeavesSavedFileIntact() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("raymarch-intact-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let key = SymmetricKey(size: .bits256)
+        let wrongKey = SymmetricKey(size: .bits256)
+        var h = ClipboardHistory(limit: 5)
+        h.add("important-history")
+        try h.save(to: url, key: key)
+        let originalBytes = try Data(contentsOf: url)
+
+        #expect(throws: Error.self) { _ = try ClipboardHistory.load(from: url, limit: 5, key: nil) }
+        #expect(throws: Error.self) { _ = try ClipboardHistory.load(from: url, limit: 5, key: wrongKey) }
+        #expect(try Data(contentsOf: url) == originalBytes)
+        #expect(try ClipboardHistory.load(from: url, limit: 5, key: key).entries.map(\.text) == ["important-history"])
+    }
+
+    @Test func encryptImagesMigratesLegacyPlaintextImages() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("raymarch-img-mig-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let key = SymmetricKey(size: .bits256)
+        let plainPNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x42, 0x43])
+        let legacyURL = dir.appendingPathComponent("legacy.png")
+        let alreadyURL = dir.appendingPathComponent("already.png")
+        try plainPNG.write(to: legacyURL)
+        let preSealed = try ClipboardHistory.encrypt(plainPNG, using: key)
+        try preSealed.write(to: alreadyURL)
+
+        ClipboardHistory.encryptImages(in: dir, files: ["legacy.png", "already.png"], using: key)
+
+        let migratedBytes = try Data(contentsOf: legacyURL)
+        #expect(ClipboardHistory.isEncrypted(migratedBytes))
+        #expect(try ClipboardHistory.decrypt(migratedBytes, using: key) == plainPNG)
+        let attrs = try FileManager.default.attributesOfItem(atPath: legacyURL.path)
+        #expect(attrs[.posixPermissions] as? Int == 0o600)
+        // Already-encrypted image was not re-encrypted.
+        #expect(try Data(contentsOf: alreadyURL) == preSealed)
+    }
+
+    @Test func moveImagesEncryptsTemporaryImages() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("raymarch-img-move-\(UUID())", isDirectory: true)
+        let tempDir = base.appendingPathComponent("temp", isDirectory: true)
+        let persistedDir = base.appendingPathComponent("persisted", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let key = SymmetricKey(size: .bits256)
+        let plainPNG = Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02, 0x03, 0x04])
+        let src = tempDir.appendingPathComponent("shot.png")
+        try plainPNG.write(to: src)
+
+        ClipboardHistory.moveImages(["shot.png"], from: tempDir, to: persistedDir, encryptingWith: key)
+
+        let dst = persistedDir.appendingPathComponent("shot.png")
+        #expect(!FileManager.default.fileExists(atPath: src.path))
+        let movedBytes = try Data(contentsOf: dst)
+        #expect(ClipboardHistory.isEncrypted(movedBytes))
+        #expect(try ClipboardHistory.decrypt(movedBytes, using: key) == plainPNG)
+        let attrs = try FileManager.default.attributesOfItem(atPath: dst.path)
+        #expect(attrs[.posixPermissions] as? Int == 0o600)
+    }
 }

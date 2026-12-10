@@ -206,6 +206,49 @@ public struct ClipboardHistory: Sendable {
         return try AES.GCM.open(box, using: key)
     }
 
+    /// Encrypts any unencrypted files in `folder` (limited to `files` when non-nil) in place with `0o600` permissions.
+    public static func encryptImages(in folder: URL, files: Set<String>? = nil, using key: SymmetricKey) {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names {
+            if let files, !files.contains(name) { continue }
+            let url = folder.appendingPathComponent(name)
+            guard let raw = try? Data(contentsOf: url), !isEncrypted(raw) else { continue }
+            do {
+                let sealed = try encrypt(raw, using: key)
+                try sealed.write(to: url, options: .atomic)
+                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            } catch {
+                NSLog("raymarch: could not encrypt clipboard image \(name): \(error)")
+            }
+        }
+    }
+
+    /// Moves image files from `sourceFolder` into `destFolder`, encrypting each file when `key` is provided.
+    public static func moveImages(_ files: Set<String>, from sourceFolder: URL, to destFolder: URL, encryptingWith key: SymmetricKey?) {
+        guard !files.isEmpty else { return }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: destFolder, withIntermediateDirectories: true)
+        for file in files {
+            let src = sourceFolder.appendingPathComponent(file)
+            let dst = destFolder.appendingPathComponent(file)
+            guard fm.fileExists(atPath: src.path) else { continue }
+            if let key {
+                do {
+                    let raw = try Data(contentsOf: src)
+                    let payload = isEncrypted(raw) ? raw : try encrypt(raw, using: key)
+                    try payload.write(to: dst, options: .atomic)
+                    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dst.path)
+                    try? fm.removeItem(at: src)
+                } catch {
+                    NSLog("raymarch: could not move/encrypt clipboard image \(file): \(error)")
+                }
+            } else {
+                try? fm.moveItem(at: src, to: dst)
+            }
+        }
+    }
+
     public func save(to url: URL, key: SymmetricKey? = nil) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
