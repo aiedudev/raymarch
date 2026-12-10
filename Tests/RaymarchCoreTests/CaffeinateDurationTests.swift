@@ -54,4 +54,17 @@ import Testing
         #expect(CaffeinateDuration.format(90000) == "1d 1h")
         #expect(CaffeinateDuration.format(.infinity) == "Indefinitely")
     }
+
+    @Test func recognisesIndefiniteKeywords() {
+        #expect(CaffeinateDuration.isIndefinite("inf"))
+        #expect(CaffeinateDuration.isIndefinite("INF"))
+        #expect(CaffeinateDuration.isIndefinite("infinity"))
+        #expect(CaffeinateDuration.isIndefinite("indef"))
+        #expect(CaffeinateDuration.isIndefinite("indefinitely"))
+        #expect(CaffeinateDuration.isIndefinite("forever"))
+        #expect(CaffeinateDuration.isIndefinite("∞"))
+        #expect(!CaffeinateDuration.isIndefinite("in"))
+        #expect(!CaffeinateDuration.isIndefinite("30m"))
+        #expect(!CaffeinateDuration.isIndefinite(""))
+    }
 }

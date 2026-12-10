@@ -15,6 +15,16 @@ public enum CaffeinateDuration {
     /// Upper bound (1 year) to prevent `Double` -> `Int` overflow or `.infinity` traps.
     public static let maxSeconds: TimeInterval = 365 * 86400
 
+    /// True when the input means indefinite caffeinate (e.g. `"inf"`, `"infinity"`, `"indef"`, `"forever"`, `"∞"`).
+    public static func isIndefinite(_ input: String) -> Bool {
+        let s = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !s.isEmpty else { return false }
+        if s == "∞" || s == "forever" || s == "indef" || s == "indefinite" || s == "indefinitely" {
+            return true
+        }
+        return s.count >= 3 && "infinity".hasPrefix(s)
+    }
+
     /// Parses strings like `"30"`, `"30m"`, `"1.5h"`, `"2h 15m"`, `"1:30"`, `"90s"`, `"1d"`,
     /// or clock targets like `"until 5pm"`, `"until 17:30"`, `"5:30pm"`.
     /// Bare numbers are treated as minutes. Returns nil if empty, invalid, non-finite, or <= 0.

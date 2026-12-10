@@ -49,7 +49,10 @@ extension AppDelegate {
             Command(id: "macos:caffeinate_for", title: "macos:caffeinate_for", keepsOpen: true,
                     stateSymbol: { Caffeinate.isOn ? "cup.and.heat.waves.fill" : nil },
                     withText: { [unowned self] typed in
-                        if let secs = CaffeinateDuration.parse(typed) {
+                        if CaffeinateDuration.isIndefinite(typed) {
+                            panel.dismiss()
+                            Caffeinate.on(for: nil)
+                        } else if let secs = CaffeinateDuration.parse(typed) {
                             panel.dismiss()
                             Caffeinate.on(for: secs)
                         } else {
@@ -94,6 +97,18 @@ extension AppDelegate {
                 })
             }
 
+            let matchedIndefinite = CaffeinateDuration.isIndefinite(trimmed)
+            if matchedIndefinite {
+                items.append(PanelItem(
+                    title: "Indefinitely",
+                    iconPath: nil,
+                    symbol: "infinity",
+                    kind: ItemKind(label: "No limit", standalone: true)
+                ) {
+                    Caffeinate.on(for: nil)
+                })
+            }
+
             if !trimmed.isEmpty, let secs = CaffeinateDuration.parse(trimmed) {
                 let formatted = CaffeinateDuration.format(secs)
                 items.append(PanelItem(
@@ -120,7 +135,10 @@ extension AppDelegate {
 
             let matchingPresets = trimmed.isEmpty
                 ? CaffeinateDuration.presets
-                : CaffeinateDuration.presets.filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
+                : CaffeinateDuration.presets.filter { preset in
+                    if matchedIndefinite && preset.seconds == nil { return false }
+                    return preset.title.localizedCaseInsensitiveContains(trimmed)
+                }
             for preset in matchingPresets {
                 let label = preset.seconds.map(CaffeinateDuration.format) ?? "No limit"
                 items.append(PanelItem(
