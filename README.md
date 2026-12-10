@@ -25,10 +25,19 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 
 **Snippets placeholders:** `{date}`, `{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`.
 
-**Building this fork:**
+**Install this fork (from source):**
 ```sh
+git clone https://github.com/aiedudev/raymarch.git
+cd raymarch
 make test
-INSTALL_BRANCH=1 make install
+INSTALL_BRANCH=1 make install   # builds and installs ~/Applications/Raymarch.app (macOS 13+, Apple Silicon)
+```
+
+To pull future updates from upstream (`sylvanfranklin/raymarch`):
+```sh
+git remote add upstream https://github.com/sylvanfranklin/raymarch.git  # once
+git fetch upstream && git merge upstream/main
+make test && INSTALL_BRANCH=1 make install
 ```
 
 ### Fork Benchmarks
