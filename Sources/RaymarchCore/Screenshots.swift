@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A saved screenshot file on disk.
@@ -50,20 +51,38 @@ public struct ScreenshotOCRIndex: Sendable {
         return base.appendingPathComponent("raymarch/screenshot-ocr.json")
     }
 
-    public static func load(from url: URL = defaultURL) -> ScreenshotOCRIndex {
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([String: Record].self, from: data) else {
+    public static func load(from url: URL = defaultURL, key: SymmetricKey? = nil) -> ScreenshotOCRIndex {
+        guard let data = try? Data(contentsOf: url) else {
+            return ScreenshotOCRIndex()
+        }
+        let plain: Data
+        if ClipboardHistory.isEncrypted(data) {
+            guard let key, let decrypted = try? ClipboardHistory.decrypt(data, using: key) else {
+                return ScreenshotOCRIndex()
+            }
+            plain = decrypted
+        } else {
+            plain = data
+        }
+        guard let decoded = try? JSONDecoder().decode([String: Record].self, from: plain) else {
             return ScreenshotOCRIndex()
         }
         return ScreenshotOCRIndex(records: decoded)
     }
 
-    public func save(to url: URL = defaultURL) {
+    /// True if the on-disk file exists and is still legacy plaintext (not AES.GCM encrypted).
+    public static func isLegacyPlaintext(at url: URL = defaultURL) -> Bool {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return false }
+        return !ClipboardHistory.isEncrypted(data)
+    }
+
+    public func save(to url: URL = defaultURL, key: SymmetricKey? = nil) {
         do {
             let dir = url.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(records)
-            try data.write(to: url, options: .atomic)
+            let json = try JSONEncoder().encode(records)
+            let payload = try key.map { try ClipboardHistory.encrypt(json, using: $0) } ?? json
+            try payload.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch {
             NSLog("raymarch: could not save screenshot OCR index: \(error)")

@@ -121,7 +121,9 @@ final class ProcessMonitor {
         let symbol = host.symbol(list.command, list.symbol)
         switch list {
         case .kill:
+            let myPID = ProcessInfo.processInfo.processIdentifier
             let ordered = ProcessLists.sorted(snapshot.processes, by: listing.sortOrder)
+                .filter { $0.pid != myPID }
             let shown = ordered.filter { $0.matches(typed) }
             guard !shown.isEmpty else { break }
             let ids = shown.map { "\($0.pid) \($0.identity)" }

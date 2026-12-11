@@ -71,4 +71,22 @@ import Testing
         ])
         #expect(DiskEjector.parseLsofBlockers("").isEmpty)
     }
+
+    @Test func filtersProtectedSystemProcessesAndSelfFromKillableBlockers() {
+        let blockers = [
+            DiskBlocker(pid: 1, command: "launchd", path: "/Volumes/USB"),
+            DiskBlocker(pid: 200, command: "Finder", path: "/Volumes/USB"),
+            DiskBlocker(pid: 201, command: "mds_stores", path: "/Volumes/USB"),
+            DiskBlocker(pid: 202, command: "WindowServer", path: "/Volumes/USB"),
+            DiskBlocker(pid: 500, command: "raymarch", path: "/Volumes/USB"),
+            DiskBlocker(pid: 600, command: "zsh", path: "/Volumes/USB"),
+            DiskBlocker(pid: 600, command: "zsh", path: "/Volumes/USB/other"),
+            DiskBlocker(pid: 601, command: "python3", path: "/Volumes/USB/script.py"),
+        ]
+        #expect(DiskEjector.isProtectedSystemProcess("Finder") == true)
+        #expect(DiskEjector.isProtectedSystemProcess("mds_stores") == true)
+        #expect(DiskEjector.isProtectedSystemProcess("zsh") == false)
+        let killable = DiskEjector.killableBlockers(from: blockers, excludingPID: 500)
+        #expect(killable.map(\.pid) == [600, 601])
+    }
 }

@@ -74,6 +74,28 @@ public enum DiskEjector {
         return result
     }
 
+    /// Critical macOS system daemons / session processes that must never be bulk-killed by `macos:eject`.
+    public static let protectedSystemProcesses: Set<String> = [
+        "launchd", "kernel_task", "windowserver", "loginwindow", "finder",
+        "mds", "mds_stores", "mds_sync", "fseventsd", "diskarbitrationd",
+        "distnoted", "cfprefsd", "usereventagent",
+    ]
+
+    /// True when `command` is a protected macOS system process that should not be force-killed.
+    public static func isProtectedSystemProcess(_ command: String) -> Bool {
+        let base = (command as NSString).lastPathComponent.lowercased()
+        return protectedSystemProcesses.contains(base)
+    }
+
+    /// Returns deduplicated, user-killable blockers (excluding PID <= 1, `excludingPID`, and protected system daemons).
+    public static func killableBlockers(from blockers: [DiskBlocker], excludingPID: Int32) -> [DiskBlocker] {
+        var seen: Set<Int32> = []
+        return blockers.filter { b in
+            guard b.pid > 1, b.pid != excludingPID, !isProtectedSystemProcess(b.command) else { return false }
+            return seen.insert(b.pid).inserted
+        }
+    }
+
     /// Human-readable category label for a mounted ejectable volume.
     public static func kindLabel(for volume: MountedVolume) -> String {
         if !volume.isLocal { return "Network Volume" }

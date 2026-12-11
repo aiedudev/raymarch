@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import RaymarchCore
 import Vision
@@ -24,12 +25,16 @@ final class ScreenshotExtension: LauncherExtension {
     private var dimensionsCache: [String: String] = [:]
     private var tiffProvider: ScreenshotTIFFProvider?
 
-    /// Lazily loaded OCR cache for `screenshot:gallery` text search.
+    /// Lazily loaded Keychain-encrypted OCR cache for `screenshot:gallery` text search.
     private var ocrIndex: ScreenshotOCRIndex?
+    private var ocrKey: SymmetricKey?
+    private var ocrKeyFailedAt: Date?
     private var ocrTask: Task<Void, Never>?
     private var ocrDone = 0
     private var ocrTotal = 0
     private var lastQuery = ""
+    private static let ocrKeychainService = "Raymarch Screenshots"
+    private static let ocrKeychainAccount = "screenshot-ocr"
 
     init(host: ExtensionHost, accent: @escaping () -> NSColor) {
         self.host = host
@@ -210,17 +215,49 @@ final class ScreenshotExtension: LauncherExtension {
 
     // MARK: - Background OCR Indexing
 
-    private func ensureOCRIndex() -> ScreenshotOCRIndex {
-        if let ocrIndex { return ocrIndex }
-        let loaded = ScreenshotOCRIndex.load()
-        ocrIndex = loaded
+    private func loadOCRKey() -> SymmetricKey? {
+        if let ocrKey { return ocrKey }
+        if let failedAt = ocrKeyFailedAt, Date().timeIntervalSince(failedAt) < 30 { return nil }
+        let loaded = Keychain.symmetricKey(service: Self.ocrKeychainService, account: Self.ocrKeychainAccount)
+        if loaded == nil {
+            if ocrKeyFailedAt == nil { NSLog("raymarch: could not access keychain for screenshot OCR encryption") }
+            ocrKeyFailedAt = Date()
+        } else {
+            ocrKeyFailedAt = nil
+        }
+        ocrKey = loaded
         return loaded
     }
 
-    private func saveOCRIndexInBackground(_ snapshot: ScreenshotOCRIndex) {
-        Task.detached(priority: .utility) {
-            snapshot.save()
+    private func ensureOCRIndex() -> ScreenshotOCRIndex {
+        if let ocrIndex { return ocrIndex }
+        let key = loadOCRKey()
+        let wasPlaintext = ScreenshotOCRIndex.isLegacyPlaintext()
+        let loaded = ScreenshotOCRIndex.load(key: key)
+        ocrIndex = loaded
+        // One-time migration from legacy plaintext screenshot-ocr.json to Keychain AES.GCM encrypted.
+        if wasPlaintext, let key {
+            saveOCRIndexInBackground(loaded, key: key)
         }
+        return loaded
+    }
+
+    private func saveOCRIndexInBackground(_ snapshot: ScreenshotOCRIndex, key explicitKey: SymmetricKey? = nil) {
+        // Never overwrite screenshot-ocr.json with plaintext if the Keychain key is unavailable.
+        guard let key = explicitKey ?? loadOCRKey() else { return }
+        Task.detached(priority: .utility) {
+            snapshot.save(key: key)
+        }
+    }
+
+    private func clearOCRCache() {
+        ocrTask?.cancel()
+        ocrTask = nil
+        ocrDone = 0
+        ocrTotal = 0
+        ocrIndex = ScreenshotOCRIndex()
+        try? FileManager.default.removeItem(at: ScreenshotOCRIndex.defaultURL)
+        host.refresh("screenshots")
     }
 
     /// Indexes one freshly captured screenshot on a low-priority background task.
@@ -268,6 +305,8 @@ final class ScreenshotExtension: LauncherExtension {
                 let allowRefresh = now.timeIntervalSince(lastRefresh) >= 0.5
                 let didRefresh = await MainActor.run { [weak self] () -> Bool in
                     guard let self else { return false }
+                    // Skip re-inserting entries that were trashed while Vision was running.
+                    guard self.entries.contains(where: { $0.url == entry.url }) else { return false }
                     var cur = self.ensureOCRIndex()
                     cur.set(text, for: entry)
                     self.ocrIndex = cur
@@ -362,6 +401,7 @@ final class ScreenshotExtension: LauncherExtension {
                             reloadEntries()
                             host.refresh("screenshots")
                         }),
+                        ("Clear OCR Cache", [], { [unowned self] in clearOCRCache() }),
                     ]
                 ) { [unowned self] in
                     copyScreenshot(entry)

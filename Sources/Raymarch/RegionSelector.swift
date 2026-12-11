@@ -9,6 +9,7 @@ final class RegionSelector {
     private var windows: [NSWindow] = []
     private var done: ((CGRect?) -> Void)?
     private var previousApp: NSRunningApplication?
+    private var resignObserver: NSObjectProtocol?
     private var pushedCursor = false
 
     /// `done` gets the rectangle in the coordinates of screencapture -R (points, origin at the top left
@@ -22,6 +23,11 @@ final class RegionSelector {
         // Activate Raymarch briefly while selecting so macOS honors our crosshair cursor and Escape key
         // over any underlying app (browsers, terminals, Electron apps, etc.).
         NSApp.activate(ignoringOtherApps: true)
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.end(nil) }
+        }
         NSCursor.crosshair.push()
         NSCursor.crosshair.set()
         pushedCursor = true
@@ -71,6 +77,10 @@ final class RegionSelector {
     private func end(_ rect: CGRect?) {
         guard let done else { return }
         self.done = nil
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+            self.resignObserver = nil
+        }
         windows.forEach { $0.orderOut(nil) }
         windows = []
         if pushedCursor {

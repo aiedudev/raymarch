@@ -107,12 +107,13 @@ final class DiskEjectorController {
 
     private func killBlocker(_ blocker: DiskBlocker, signal: Int32, diskIndex: Int) {
         let myPID = ProcessInfo.processInfo.processIdentifier
-        if blocker.pid > 1 && blocker.pid != myPID {
-            _ = Darwin.kill(blocker.pid, signal)
-        }
+        guard blocker.pid > 1 && blocker.pid != myPID else { return }
         guard !isRunning else { return }
         isRunning = true
         runTask = Task { [weak self] in
+            await Task.detached(priority: .userInitiated) {
+                Self.signalVerifiedBlocker(blocker, signal: signal)
+            }.value
             try? await Task.sleep(for: .milliseconds(350))
             guard let self else { return }
             await self.ejectRow(at: diskIndex, force: false)
@@ -123,14 +124,21 @@ final class DiskEjectorController {
 
     private func forceKillAllBlockers(_ blockers: [DiskBlocker], thenRetryDisk index: Int?) {
         let myPID = ProcessInfo.processInfo.processIdentifier
-        var seen: Set<Int32> = []
-        for blocker in blockers where blocker.pid > 1 && blocker.pid != myPID && seen.insert(blocker.pid).inserted {
-            _ = Darwin.kill(blocker.pid, SIGKILL)
-        }
-        guard !isRunning else { return }
+        let targets = DiskEjector.killableBlockers(from: blockers, excludingPID: myPID)
+        guard !targets.isEmpty, !isRunning else { return }
         isRunning = true
         runTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
+            // Graceful SIGTERM first on verified processes, then SIGKILL any that remain alive.
+            await Task.detached(priority: .userInitiated) {
+                for b in targets { Self.signalVerifiedBlocker(b, signal: SIGTERM) }
+            }.value
+            try? await Task.sleep(for: .milliseconds(450))
+            await Task.detached(priority: .userInitiated) {
+                for b in targets where Darwin.kill(b.pid, 0) == 0 {
+                    Self.signalVerifiedBlocker(b, signal: SIGKILL)
+                }
+            }.value
+            try? await Task.sleep(for: .milliseconds(250))
             guard let self else { return }
             if let index {
                 await self.ejectRow(at: index, force: false)
@@ -140,6 +148,20 @@ final class DiskEjectorController {
                 await self.ejectAllRows()
             }
         }
+    }
+
+    /// Verifies that `blocker.pid` still belongs to the same command before sending `signal`
+    /// to prevent PID-reuse mis-kills.
+    nonisolated private static func signalVerifiedBlocker(_ blocker: DiskBlocker, signal: Int32) {
+        let res = runWithTimeout(executable: "/bin/ps", arguments: ["-ww", "-p", String(blocker.pid), "-o", "comm="], timeoutSeconds: 2)
+        guard res.exitCode == 0 else { return }
+        let runningPath = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !runningPath.isEmpty else { return }
+        let runningBase = (runningPath as NSString).lastPathComponent.lowercased()
+        let expectedBase = (blocker.command as NSString).lastPathComponent.lowercased()
+        // lsof truncates command names to 15 chars on macOS (`MAXCOMLEN`), so prefix match is required.
+        guard runningBase == expectedBase || runningBase.hasPrefix(expectedBase) else { return }
+        _ = Darwin.kill(blocker.pid, signal)
     }
 
     private func postSummaryNotification() {
@@ -225,16 +247,16 @@ final class DiskEjectorController {
                         if case .failed(_, let blockers) = row.state { return blockers }
                         return []
                     }
-                    let uniqueBlockerCount = Set(allBlockers.map(\.pid)).count
-                    if uniqueBlockerCount > 0 {
+                    let killable = DiskEjector.killableBlockers(from: allBlockers, excludingPID: ProcessInfo.processInfo.processIdentifier)
+                    if !killable.isEmpty {
                         items.append(PanelItem(
-                            title: "Force Kill All Blocking Apps (\(uniqueBlockerCount)) & Eject",
+                            title: "Kill All Blocking Apps (\(killable.count)) & Eject",
                             iconPath: nil,
                             symbol: "xmark.octagon.fill",
-                            kind: ItemKind(label: "SIGKILL all", standalone: true),
+                            kind: ItemKind(label: "TERM → KILL", standalone: true),
                             keepsOpen: true
                         ) { [unowned self] in
-                            forceKillAllBlockers(allBlockers, thenRetryDisk: nil)
+                            forceKillAllBlockers(killable, thenRetryDisk: nil)
                         })
                     }
                 }
@@ -293,10 +315,11 @@ final class DiskEjectorController {
                     }
                     if matchesDisk || !matchingBlockers.isEmpty {
                         let shortReason = reason.count > 44 ? String(reason.prefix(43)) + "…" : reason
+                        let killableForDisk = DiskEjector.killableBlockers(from: blockers, excludingPID: ProcessInfo.processInfo.processIdentifier)
                         var diskExtra: [(title: String, keys: [String], run: () -> Void)] = []
-                        if !blockers.isEmpty {
-                            diskExtra.append(("Force Kill All Blockers (\(blockers.count)) & Eject", [], { [unowned self] in
-                                forceKillAllBlockers(blockers, thenRetryDisk: i)
+                        if !killableForDisk.isEmpty {
+                            diskExtra.append(("Kill All Blockers (\(killableForDisk.count)) & Eject", [], { [unowned self] in
+                                forceKillAllBlockers(killableForDisk, thenRetryDisk: i)
                             }))
                         }
                         diskExtra.append(("Force Eject \(vol.name)", [], { [unowned self] in ejectSingle(at: i, force: true) }))
@@ -313,15 +336,15 @@ final class DiskEjectorController {
                             ejectSingle(at: i, force: false)
                         })
 
-                        if blockers.count > 1 && matchesDisk {
+                        if killableForDisk.count > 1 && matchesDisk {
                             items.append(PanelItem(
-                                title: "  Force Kill All \(blockers.count) Blockers on \(vol.name) & Eject",
+                                title: "  Kill All \(killableForDisk.count) Blockers on \(vol.name) & Eject",
                                 iconPath: nil,
                                 symbol: "xmark.octagon.fill",
-                                kind: ItemKind(label: "SIGKILL all", standalone: true),
+                                kind: ItemKind(label: "TERM → KILL", standalone: true),
                                 keepsOpen: true
                             ) { [unowned self] in
-                                forceKillAllBlockers(blockers, thenRetryDisk: i)
+                                forceKillAllBlockers(killableForDisk, thenRetryDisk: i)
                             })
                         }
 
@@ -433,11 +456,17 @@ final class DiskEjectorController {
             return CommandResult(exitCode: -1, output: error.localizedDescription, timedOut: false)
         }
 
+        let lock = NSLock()
         var outputData = Data()
         let readGroup = DispatchGroup()
         readGroup.enter()
+        let readHandle = pipe.fileHandleForReading
         DispatchQueue.global(qos: .userInitiated).async {
-            outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+            // Cap subprocess output at 2 MiB to prevent unbounded memory growth.
+            let data = (try? readHandle.read(upToCount: 2_097_152)) ?? Data()
+            lock.lock()
+            outputData = data
+            lock.unlock()
             readGroup.leave()
         }
 
@@ -447,8 +476,14 @@ final class DiskEjectorController {
             _ = sem.wait(timeout: .now() + 1.0)
             if p.isRunning { kill(p.processIdentifier, SIGKILL) }
         }
-        _ = readGroup.wait(timeout: .now() + 1.0)
-        let text = String(decoding: outputData, as: UTF8.self)
+        let readFinished = readGroup.wait(timeout: .now() + 1.0) == .success
+        if !readFinished {
+            try? readHandle.close()
+        }
+        lock.lock()
+        let safeData = readFinished ? outputData : Data()
+        lock.unlock()
+        let text = String(decoding: safeData, as: UTF8.self)
         return CommandResult(exitCode: timedOut ? -1 : p.terminationStatus, output: text, timedOut: timedOut)
     }
 
