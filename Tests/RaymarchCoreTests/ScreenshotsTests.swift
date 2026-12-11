@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Testing
 @testable import RaymarchCore
@@ -117,38 +116,5 @@ import Testing
         #expect(snip != nil)
         #expect(snip!.localizedCaseInsensitiveContains("ECONNREFUSED") == true)
         #expect(Screenshots.snippet(in: "   \n  ", matching: "") == nil)
-    }
-
-    @Test func ocrIndexEncryptsAtRestAndMigratesLegacyPlaintext() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("raymarch-ocr-enc-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let key = SymmetricKey(size: .bits256)
-        let wrongKey = SymmetricKey(size: .bits256)
-        let entry = ScreenshotEntry(url: dir.appendingPathComponent("secret.png"),
-                                    name: "secret.png", date: Date(timeIntervalSince1970: 1_700_000_000), bytes: 512)
-        let cacheURL = dir.appendingPathComponent("screenshot-ocr.json")
-
-        // Save encrypted
-        var idx = ScreenshotOCRIndex()
-        idx.set("API_KEY=sk-super-secret-1234", for: entry)
-        idx.save(to: cacheURL, key: key)
-
-        let raw = try Data(contentsOf: cacheURL)
-        #expect(ClipboardHistory.isEncrypted(raw) == true)
-        #expect(ScreenshotOCRIndex.isLegacyPlaintext(at: cacheURL) == false)
-        #expect(String(decoding: raw, as: UTF8.self).contains("sk-super-secret-1234") == false)
-
-        // Wrong key or nil key cannot decrypt
-        #expect(ScreenshotOCRIndex.load(from: cacheURL, key: nil).text(for: entry) == nil)
-        #expect(ScreenshotOCRIndex.load(from: cacheURL, key: wrongKey).text(for: entry) == nil)
-        // Correct key decrypts
-        #expect(ScreenshotOCRIndex.load(from: cacheURL, key: key).text(for: entry) == "API_KEY=sk-super-secret-1234")
-
-        // Legacy plaintext is detected and readable for migration
-        idx.save(to: cacheURL, key: nil)
-        #expect(ScreenshotOCRIndex.isLegacyPlaintext(at: cacheURL) == true)
-        #expect(ScreenshotOCRIndex.load(from: cacheURL, key: key).text(for: entry) == "API_KEY=sk-super-secret-1234")
     }
 }

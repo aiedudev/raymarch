@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import ImageIO
 import RaymarchCore
 import Vision
@@ -25,16 +24,12 @@ final class ScreenshotExtension: LauncherExtension {
     private var dimensionsCache: [String: String] = [:]
     private var tiffProvider: ScreenshotTIFFProvider?
 
-    /// Lazily loaded Keychain-encrypted OCR cache for `screenshot:gallery` text search.
+    /// Lazily loaded OCR cache for `screenshot:gallery` text search (`0o600`, FileVault-protected on disk).
     private var ocrIndex: ScreenshotOCRIndex?
-    private var ocrKey: SymmetricKey?
-    private var ocrKeyFailedAt: Date?
     private var ocrTask: Task<Void, Never>?
     private var ocrDone = 0
     private var ocrTotal = 0
     private var lastQuery = ""
-    private static let ocrKeychainService = "Raymarch Screenshots"
-    private static let ocrKeychainAccount = "screenshot-ocr"
 
     init(host: ExtensionHost, accent: @escaping () -> NSColor) {
         self.host = host
@@ -215,38 +210,16 @@ final class ScreenshotExtension: LauncherExtension {
 
     // MARK: - Background OCR Indexing
 
-    private func loadOCRKey() -> SymmetricKey? {
-        if let ocrKey { return ocrKey }
-        if let failedAt = ocrKeyFailedAt, Date().timeIntervalSince(failedAt) < 30 { return nil }
-        let loaded = Keychain.symmetricKey(service: Self.ocrKeychainService, account: Self.ocrKeychainAccount)
-        if loaded == nil {
-            if ocrKeyFailedAt == nil { NSLog("raymarch: could not access keychain for screenshot OCR encryption") }
-            ocrKeyFailedAt = Date()
-        } else {
-            ocrKeyFailedAt = nil
-        }
-        ocrKey = loaded
-        return loaded
-    }
-
     private func ensureOCRIndex() -> ScreenshotOCRIndex {
         if let ocrIndex { return ocrIndex }
-        let key = loadOCRKey()
-        let wasPlaintext = ScreenshotOCRIndex.isLegacyPlaintext()
-        let loaded = ScreenshotOCRIndex.load(key: key)
+        let loaded = ScreenshotOCRIndex.load()
         ocrIndex = loaded
-        // One-time migration from legacy plaintext screenshot-ocr.json to Keychain AES.GCM encrypted.
-        if wasPlaintext, let key {
-            saveOCRIndexInBackground(loaded, key: key)
-        }
         return loaded
     }
 
-    private func saveOCRIndexInBackground(_ snapshot: ScreenshotOCRIndex, key explicitKey: SymmetricKey? = nil) {
-        // Never overwrite screenshot-ocr.json with plaintext if the Keychain key is unavailable.
-        guard let key = explicitKey ?? loadOCRKey() else { return }
+    private func saveOCRIndexInBackground(_ snapshot: ScreenshotOCRIndex) {
         Task.detached(priority: .utility) {
-            snapshot.save(key: key)
+            snapshot.save()
         }
     }
 
