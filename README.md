@@ -16,14 +16,6 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 - **Raycast-style Kill Process (`macos:kill`):** Instant process killer with real app icons, CPU/memory sorting, Kill All Instances, Copy PID/Name/Path, and automatic dismissal back to the default root launcher state on reopen.
 - **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
 
-### Bring Your Own Model / Agent (BYOM)
-
-Raymarch ships with **no bundled AI accounts, subscriptions, or proprietary cloud backends**. Every AI-assisted feature is strictly opt-in and **BYOM**:
-
-- **Coding agents (`ai:self_modify`, `ai:pick_agent`):** Delegates to whichever CLI agent and model you already have installed (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) inside a Rex terminal — switch defaults or pick a different agent per task.
-- **Semantic search & reverse dictionary (`[extensions.semantic]`, `dictionary:reverse`):** Uses any local OpenAI-compatible embeddings endpoint you configure (`url`, `model`, e.g. [oMLX](https://github.com/jundot/omlx) with EmbeddingGemma 2) — off by default, never phones home.
-- **Voice transcription (`[extensions.transcribe]`):** Runs 100% on-device via the optional `raymarch-transcribe` extension (Phonon-2 / NVIDIA Parakeet).
-
 ### Fork Commands
 
 | Command | Does |
@@ -54,19 +46,6 @@ git remote add upstream https://github.com/sylvanfranklin/raymarch.git  # once
 git fetch upstream && git merge upstream/main
 make test && INSTALL_BRANCH=1 make install
 ```
-
-### Fork Benchmarks
-
-Medians (p95) from `--bench` on an Apple M1 Max with 232 apps and 100 clipboard entries:
-
-| Operation | Time |
-| --- | --- |
-| Search one query (`"actmon"`) | 15 µs (17 µs) |
-| Search whole list (`""`) | 9 µs (9 µs) |
-| Clipboard search (`"the"`, 100 entries) | 66 µs (71 µs) |
-| Keystroke to drawn frame (same results) | 0.66 ms (0.89 ms) |
-| Move the selection to drawn frame | 0.25 ms (0.84 ms) |
-| Page down, every row new | 0.65 ms (0.97 ms) |
 
 ---
 
