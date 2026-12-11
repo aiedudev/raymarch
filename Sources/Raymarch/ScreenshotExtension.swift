@@ -24,9 +24,11 @@ final class ScreenshotExtension: LauncherExtension {
     private var dimensionsCache: [String: String] = [:]
     private var tiffProvider: ScreenshotTIFFProvider?
 
-    /// Lazily loaded OCR cache for `screenshot:history` text search.
+    /// Lazily loaded OCR cache for `screenshot:gallery` text search.
     private var ocrIndex: ScreenshotOCRIndex?
     private var ocrTask: Task<Void, Never>?
+    private var ocrDone = 0
+    private var ocrTotal = 0
     private var lastQuery = ""
 
     init(host: ExtensionHost, accent: @escaping () -> NSColor) {
@@ -182,14 +184,17 @@ final class ScreenshotExtension: LauncherExtension {
         }
     }
 
-    /// Copies the recognized OCR text of a screenshot, running Vision on demand if not cached yet.
+    /// Copies the recognized OCR text of a screenshot, running Vision on demand if not cached yet,
+    /// then dismisses the gallery panel.
     private func copyScreenshotText(_ entry: ScreenshotEntry) {
         let index = ensureOCRIndex()
         if let cached = index.text(for: entry) {
             finish(cached)
+            host.present(historyMode, "")
             return
         }
         let url = entry.url
+        host.present(historyMode, "")
         Task.detached(priority: .userInitiated) {
             let text = Self.recognize(url, maxPixelSize: 2048) ?? ""
             await MainActor.run { [weak self] in
@@ -239,11 +244,16 @@ final class ScreenshotExtension: LauncherExtension {
 
     /// Lazily backfills OCR for unindexed screenshots newest-first using 1 serial `.utility` worker.
     private func startOCRBackfillIfNeeded() {
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        guard ocrTask == nil, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         let idx = ensureOCRIndex()
         let pending = entries.filter { idx.needsIndexing($0) }
-        guard !pending.isEmpty else { return }
-        ocrTask?.cancel()
+        guard !pending.isEmpty else {
+            ocrDone = 0
+            ocrTotal = 0
+            return
+        }
+        ocrTotal = entries.count
+        ocrDone = entries.count - pending.count
         ocrTask = Task.detached(priority: .utility) { [weak self] in
             var sinceSave = 0
             var lastRefresh = Date.distantPast
@@ -255,16 +265,17 @@ final class ScreenshotExtension: LauncherExtension {
                 let shouldFlush = sinceSave >= 15
                 if shouldFlush { sinceSave = 0 }
                 let now = Date()
-                let allowRefresh = now.timeIntervalSince(lastRefresh) >= 0.4
+                let allowRefresh = now.timeIntervalSince(lastRefresh) >= 0.5
                 let didRefresh = await MainActor.run { [weak self] () -> Bool in
                     guard let self else { return false }
                     var cur = self.ensureOCRIndex()
                     cur.set(text, for: entry)
                     self.ocrIndex = cur
+                    self.ocrDone = min(self.ocrTotal, self.ocrDone + 1)
                     if shouldFlush {
                         self.saveOCRIndexInBackground(cur)
                     }
-                    if allowRefresh && !self.lastQuery.isEmpty {
+                    if allowRefresh {
                         self.host.refresh("screenshots")
                         return true
                     }
@@ -276,10 +287,10 @@ final class ScreenshotExtension: LauncherExtension {
                 await MainActor.run { [weak self] in
                     guard let self, let cur = self.ocrIndex else { return }
                     self.saveOCRIndexInBackground(cur)
-                    if !self.lastQuery.isEmpty {
-                        self.host.refresh("screenshots")
-                    }
                     self.ocrTask = nil
+                    self.ocrDone = 0
+                    self.ocrTotal = 0
+                    self.host.refresh("screenshots")
                 }
             }
         }
@@ -318,9 +329,14 @@ final class ScreenshotExtension: LauncherExtension {
             }
             let found = Screenshots.search(entries, query: q, ocrIndex: ocrIndex)
             if found.isEmpty {
-                let msg = entries.isEmpty
-                    ? "No screenshots in \(FileSearch.folder(of: savePath + "/x", home: NSHomeDirectory()))"
-                    : "No matching screenshots"
+                let msg: String
+                if entries.isEmpty {
+                    msg = "No screenshots in \(FileSearch.folder(of: savePath + "/x", home: NSHomeDirectory()))"
+                } else if ocrTask != nil && ocrTotal > 0 {
+                    msg = "No matching screenshots yet (indexing OCR \(ocrDone)/\(ocrTotal)…)"
+                } else {
+                    msg = "No matching screenshots"
+                }
                 return PanelResults([PanelItem(title: msg, iconPath: nil, symbol: "photo", keepsOpen: true) {}])
             }
             let points = (host.iconPoints)()
@@ -373,12 +389,15 @@ final class ScreenshotExtension: LauncherExtension {
         info.append(("Size", Screenshots.formatBytes(entry.bytes), nil))
         info.append(("Taken", Self.dateFormat.string(from: entry.date), nil))
         info.append(("File", entry.name, nil))
-        if let text = ocrIndex?.text(for: entry),
-           let snippet = Screenshots.snippet(in: text, matching: query, maxLength: 60) {
+        let ocrText = ocrIndex?.text(for: entry)
+        if let ocrText, let snippet = Screenshots.snippet(in: ocrText, matching: query, maxLength: 60) {
             info.append(("Text", snippet, nil))
+        } else if ocrText == nil && ocrTask != nil {
+            info.append(("Text", "Indexing…", nil))
         }
+        let ocrState = ocrText.map { String($0.count) } ?? (ocrTask != nil ? "indexing" : "none")
         return PanelDetail(
-            id: entry.url.path + "\u{1}" + entry.date.description + "\u{1}" + query,
+            id: entry.url.path + "\u{1}" + entry.date.description + "\u{1}" + query + "\u{1}" + ocrState,
             preview: .image(entry.url, decrypt: nil),
             information: info
         )

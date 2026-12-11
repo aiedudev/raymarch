@@ -165,16 +165,29 @@ public enum Screenshots {
 
     /// Filters entries by matching every whitespace-separated token in `query` against either
     /// the filename or the cached OCR text (when `ocrIndex` is provided).
+    /// For tokens of length >= 3, also tolerates sans-serif OCR `I`/`l` confusion (e.g. `mlx-llm` matching `mlx-Ilm`).
     public static func search(_ entries: [ScreenshotEntry], query: String, ocrIndex: ScreenshotOCRIndex? = nil) -> [ScreenshotEntry] {
         let tokens = query.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
         guard !tokens.isEmpty else { return entries }
         return entries.filter { entry in
             let nameLower = entry.name.lowercased()
             let ocrLower = ocrIndex?.lowercasedText(for: entry)
+            let ocrFolded = ocrLower.map(ocrFold)
             return tokens.allSatisfy { token in
-                nameLower.contains(token) || (ocrLower?.contains(token) == true)
+                if nameLower.contains(token) { return true }
+                guard let ocrLower else { return false }
+                if ocrLower.contains(token) { return true }
+                if token.count >= 3, let ocrFolded {
+                    return ocrFolded.contains(ocrFold(token))
+                }
+                return false
             }
         }
+    }
+
+    /// Folds common sans-serif Vision OCR confusables (`i`/`l`) after lowercasing.
+    public static func ocrFold(_ lowercased: String) -> String {
+        lowercased.replacingOccurrences(of: "i", with: "l")
     }
 
     /// Returns a compact single-line excerpt of `text` centered around the first matching token in `query`
@@ -188,11 +201,19 @@ public enum Screenshots {
 
         let tokens = query.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
         let lower = collapsed.lowercased()
-        if let firstToken = tokens.first(where: { lower.contains($0) }),
-           let matchRange = lower.range(of: firstToken) {
-            let matchOffset = lower.distance(from: lower.startIndex, to: matchRange.lowerBound)
+        let folded = ocrFold(lower)
+        let matchOffset: Int? = tokens.lazy.compactMap { token -> Int? in
+            if let r = lower.range(of: token) {
+                return lower.distance(from: lower.startIndex, to: r.lowerBound)
+            }
+            if token.count >= 3, let r = folded.range(of: ocrFold(token)) {
+                return folded.distance(from: folded.startIndex, to: r.lowerBound)
+            }
+            return nil
+        }.first
+        if let matchOffset {
             let startOffset = max(0, matchOffset - maxLength / 4)
-            let startIdx = collapsed.index(collapsed.startIndex, offsetBy: startOffset)
+            let startIdx = collapsed.index(collapsed.startIndex, offsetBy: min(startOffset, collapsed.count))
             let remaining = collapsed[startIdx...]
             let prefix = startOffset > 0 ? "…" : ""
             let budget = max(1, maxLength - prefix.count - 1)

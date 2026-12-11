@@ -92,10 +92,19 @@ import Testing
         #expect(loaded.text(for: e1) == "Error: ECONNREFUSED 127.0.0.1:8080\nCheck oMLX server")
         #expect(loaded.text(for: e2) == "")
 
-        // Search matches OCR text, mixed filename + OCR tokens, and ignores empty-text entries
+        // Search matches OCR text, mixed filename + OCR tokens, confusable I/l, and ignores empty-text entries
         #expect(Screenshots.search([e1, e2], query: "econnrefused omlx", ocrIndex: loaded) == [e1])
         #expect(Screenshots.search([e1, e2], query: "2026-12-11 8080", ocrIndex: loaded) == [e1])
         #expect(Screenshots.search([e1, e2], query: "missingword", ocrIndex: loaded).isEmpty)
+
+        // Sans-serif OCR I/l confusable matching (e.g. Vision reading "mlx-llm" as "mlx-Ilm")
+        var confusableIdx = ScreenshotOCRIndex()
+        confusableIdx.set("mlx-Ilm-mac-arm64-apple-metal-advsimd (1.16.0)\nExtracting files...", for: e1)
+        #expect(Screenshots.search([e1], query: "mlx-llm", ocrIndex: confusableIdx) == [e1])
+        #expect(Screenshots.search([e1], query: "llm arm64", ocrIndex: confusableIdx) == [e1])
+        let confusableSnip = Screenshots.snippet(in: "prefix text\nmlx-Ilm-mac-arm64-apple-metal-advsimd (1.16.0)", matching: "mlx-llm", maxLength: 36)
+        #expect(confusableSnip != nil)
+        #expect(confusableSnip!.contains("mlx-Ilm") == true)
 
         // Prune removes deleted entries
         #expect(loaded.prune(keeping: [e1.url.path]) == true)
