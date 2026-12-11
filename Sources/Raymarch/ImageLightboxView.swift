@@ -70,6 +70,7 @@ final class ImageLightboxWindow: NSObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
 
         var closeAction: (() -> Void)?
+        var copyAndDismissAction: (() -> Void)?
         var resizeAction: ((NSSize) -> Void)?
         view = ImageLightboxView(
             title: title,
@@ -79,13 +80,20 @@ final class ImageLightboxWindow: NSObject, NSWindowDelegate {
             font: font,
             screenSize: { screen?.visibleFrame.size ?? NSSize(width: 1440, height: 900) },
             onResizeWindow: { size in resizeAction?(size) },
-            onCopy: onCopy,
+            onCopy: { copyAndDismissAction?() },
             onClose: { closeAction?() }
         )
 
         super.init()
 
         closeAction = { [weak self] in self?.close(restoreParent: true) }
+        copyAndDismissAction = { [weak self] in
+            onCopy()
+            guard let self else { return }
+            let parent = self.returnWindow as? LauncherPanel
+            self.close(restoreParent: false)
+            parent?.dismiss()
+        }
         resizeAction = { [weak self] targetSize in
             guard let self else { return }
             let targetScreen = self.panel.screen ?? screen
@@ -412,10 +420,9 @@ final class ImageLightboxView: NSView {
             onClose()
             return true
         }
-        // Cmd+C copies the image
+        // Cmd+C copies the image and closes the preview + launcher so you can paste immediately
         if mods == .command && chars.lowercased() == "c" {
             onCopy()
-            flashStatus("Copied")
             return true
         }
         // + / = (plain, Shift, Cmd, or numpad +) zooms in
