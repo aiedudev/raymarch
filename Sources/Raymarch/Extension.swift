@@ -18,6 +18,10 @@ struct Command {
     /// or global). The launcher stays open for it, so it closes the launcher itself if it should.
     var withText: ((String) -> Void)? = nil
     var defaultSymbol: String? = nil
+    /// A picture shown instead of the symbol, e.g. a model's logo; a symbol set in [commands.symbols] wins.
+    var image: NSImage? = nil
+    /// The prefix of its id when it is not the extension's own, e.g. "ai" for raymarch's agent commands.
+    var scope: String? = nil
     let run: () -> Void
 }
 
@@ -57,7 +61,7 @@ extension LauncherExtension {
 
     /// Its commands with their ids qualified; the qualified id is also the name shown, e.g. "spotify:play_pause".
     var qualifiedCommands: [Command] {
-        commands.map { var c = $0; c.id = Self.qualified(c.id); c.title = c.id; return c }
+        commands.map { var c = $0; c.id = "\(c.scope ?? Self.id):\(c.id)"; c.title = c.id; return c }
     }
     func apply(_ settings: ExtensionSettings) throws {}
     var commands: [Command] { [] }

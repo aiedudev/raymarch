@@ -38,6 +38,8 @@ struct PanelItem {
     var gridDetail: String? = nil
     /// Shown on the right; nil shows nothing.
     var kind: ItemKind? = nil
+    /// Aliases of an app or a command, shown in small boxes after the title.
+    var aliases: [String] = []
     /// Key caps shown just left of the kind, e.g. an AeroSpace binding for an app. Display only.
     var shortcut: [String]? = nil
     /// A file whose icon goes left of the key caps: the app that defines a suggested shortcut, e.g. AeroSpace.
@@ -56,7 +58,7 @@ struct PanelItem {
     var busy = false
     /// A coding agent at work: the title in the working color after a turning ring, as Herdr shows it.
     var working = false
-    /// An agent raymarch:self_modify started: its title and ring in the self_modify color instead.
+    /// An agent ai:self_modify started: its title and ring in the self_modify color instead.
     var selfModify = false
     /// A finished agent leading the root search: its title in the finished_agent color.
     var finishedAgent = false
@@ -73,6 +75,8 @@ struct PanelItem {
     var saveLink: (title: String, run: () -> String)? = nil
     /// What the uninstall keybind does on an app: opens the view of what uninstalling it removes.
     var uninstall: (() -> Void)? = nil
+    /// What the bury keybind does on an app or a command: hides it from the root search; returns a message for the footer.
+    var bury: (() -> String)? = nil
     /// What the disable_command keybind does on a command: turns it off; returns a message for the footer.
     var disable: (() -> String)? = nil
     /// What the set_alias keybind does on a saved link: opens the view that takes its alias.

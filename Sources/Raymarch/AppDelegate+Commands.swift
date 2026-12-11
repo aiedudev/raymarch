@@ -85,6 +85,9 @@ extension AppDelegate {
             Command(id: "macos:kill", title: "macos:kill", keepsOpen: true) { [unowned self] in
                 processMonitor.open(.kill)
             },
+            Command(id: "raymarch:dredge", title: "raymarch:dredge", keepsOpen: true, defaultSymbol: "tray.and.arrow.up") { [unowned self] in
+                extensionHost.present(dredgeMode, "")
+            },
             Command(id: "macos:procs", title: "macos:procs", keepsOpen: true) { [unowned self] in
                 processMonitor.open(.procs)
             },

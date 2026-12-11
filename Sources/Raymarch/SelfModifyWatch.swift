@@ -2,7 +2,7 @@ import AppKit
 import RaymarchCore
 import UserNotifications
 
-/// Follows the agents raymarch:self_modify started, while Raymarch runs and across its restarts: every
+/// Follows the agents ai:self_modify started, while Raymarch runs and across its restarts: every
 /// few seconds it reads their state from Rex, and when one finishes, posts a notification
 /// (self_modify_notify) whose click brings Rex forward on the agent's pane (self_modify_notify_opens_agent),
 /// or else opens the launcher, where the finished agent leads the root search until you open it. Needs the rex extension, which gives it the way to read agents.

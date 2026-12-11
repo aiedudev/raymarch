@@ -12,7 +12,7 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 - **Snippets (`[extensions.snippets]`):** Raycast-style text snippets with an in-panel two-column GUI editor, plain-text TOML config (`~/.config/raymarch/snippets.toml`) with live reload, dynamic placeholders, and global keyword auto-expansion.
 - **Timed, lid-closed, & lock-screen Caffeinate:** Extends `macos:caffeinate` with presets, custom duration input, a live menu bar countdown, a lid-closed awake toggle, `macos:caffeinate_lock` (system-only awake + native macOS Lock Screen with 15% battery floor auto-stop), and `macos:lock`.
 - **Saved Screenshots & Viewer (`screenshot:history`):** Saves `screenshot:screen` and `screenshot:area` to `extensions.screenshot.save_path` (`~/Pictures/Screenshots` by default) while keeping them in the clipboard and `clipboard:history`, adds an in-panel screenshot browser with live preview and copy-back, and fixes crosshair (`+`) cursor reliability during region selection.
-- **Multi-agent `self_modify` & `home_agent` (`raymarch:pick_agent`):** Choose per-task or default coding agents (`agy` / Antigravity, `claude`, `codex`, `pi`, `gemini`, `opencode`) with per-CLI flag mapping.
+- **Multi-agent `ai:self_modify` (`ai:pick_agent`):** Choose per-task or default coding agents (`agy` / Antigravity, `claude`, `codex`, `pi`, `gemini`, `opencode`) with per-CLI flag mapping.
 - **Raycast-style Kill Process (`macos:kill`):** Instant process killer with real app icons, CPU/memory sorting, Kill All Instances, Copy PID/Name/Path, and automatic dismissal back to the default root launcher state on reopen.
 - **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
 
@@ -20,7 +20,7 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 
 Raymarch ships with **no bundled AI accounts, subscriptions, or proprietary cloud backends**. Every AI-assisted feature is strictly opt-in and **BYOM**:
 
-- **Coding agents (`raymarch:self_modify`, `raymarch:home_agent`, `raymarch:pick_agent`):** Delegates to whichever CLI agent and model you already have installed (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) inside a Rex terminal — switch defaults or pick a different agent per task.
+- **Coding agents (`ai:self_modify`, `ai:pick_agent`):** Delegates to whichever CLI agent and model you already have installed (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) inside a Rex terminal — switch defaults or pick a different agent per task.
 - **Semantic search & reverse dictionary (`[extensions.semantic]`, `dictionary:reverse`):** Uses any local OpenAI-compatible embeddings endpoint you configure (`url`, `model`, e.g. [oMLX](https://github.com/jundot/omlx) with EmbeddingGemma 2) — off by default, never phones home.
 - **Voice transcription (`[extensions.transcribe]`):** Runs 100% on-device via the optional `raymarch-transcribe` extension (Phonon-2 / NVIDIA Parakeet).
 
@@ -35,7 +35,7 @@ Raymarch ships with **no bundled AI accounts, subscriptions, or proprietary clou
 | `macos:caffeinate_lid` | toggles keeping the MacBook awake with the lid closed via `pmset -a disablesleep` (auto-restored on stop, timer expiry, or quit) |
 | `macos:lock` | locks the Mac screen immediately |
 | `screenshot:history` | browse saved screenshots in `save_path` with thumbnails and live preview; Enter / `⌘C` copies back to clipboard, `⌘↩` opens in Preview, `⌘K` reveals in Finder or trashes |
-| `raymarch:pick_agent` | sets the default coding agent (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) for `self_modify` and `home_agent` (also selectable per-task) |
+| `ai:pick_agent` | sets the default coding agent (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) for `ai:self_modify` (also selectable per-task) |
 | `macos:kill` | Raycast-style Kill Process: real app icons, instant `SIGKILL` on Enter (dismisses to root so ⌘Space reopens clean), `⌘C` copies PID, `⌘K` for Terminate / Kill All / Copy Name & Path / Sort by CPU or Memory |
 
 **Snippets placeholders:** `{date}`, `{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`.

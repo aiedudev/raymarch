@@ -25,6 +25,7 @@ extension LauncherPanel {
             }
             else if k.setHotkey.contains(combo) { recordSelected() }
             else if k.disableCommand.contains(combo), selected < results.count, results[selected].disable != nil { disableSelected() }
+            else if k.bury.contains(combo), selected < results.count, results[selected].bury != nil { burySelected() }
             else if k.saveLink.contains(combo) { saveLinkSelected() }
             else if k.setAlias.contains(combo), selected < results.count, let alias = results[selected].setAlias { overlay = .none; alias() }
             else if k.copy.contains(combo), selected < results.count, results[selected].copy != nil,
@@ -73,6 +74,7 @@ extension LauncherPanel {
         else if k.next.contains(combo) { move(1) }
         else if k.previous.contains(combo) { move(-1) }
         else if k.disableCommand.contains(combo), selected < results.count, results[selected].disable != nil { disableSelected() }
+        else if k.bury.contains(combo), selected < results.count, results[selected].bury != nil { burySelected() }
         else if k.saveLink.contains(combo), selected < results.count, results[selected].saveLink != nil { saveLinkSelected() }
         else if k.setAlias.contains(combo), selected < results.count, let alias = results[selected].setAlias { alias() }
         else if k.copy.contains(combo), copiesItem { copySelected() }

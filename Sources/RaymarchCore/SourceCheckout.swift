@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where Raymarch's source is, for the agents of raymarch:self_modify.
+/// Where Raymarch's source is, for the agents of ai:self_modify.
 public enum SourceCheckout {
     /// The main checkout of the repository that `dir` is a linked worktree of; `dir` itself if it is
     /// not one. A build made in a worktree thus starts its agents in the main checkout, not in a

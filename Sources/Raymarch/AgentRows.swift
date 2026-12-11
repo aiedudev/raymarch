@@ -61,7 +61,7 @@ struct AgentLabel {
     let status: String
     /// Where it runs, for the message prompt: "message claude in <place>".
     let place: String
-    /// Started by raymarch:self_modify.
+    /// Started by ai:self_modify.
     var selfModify = false
     /// A self_modify agent's change, once it finished and until you open it.
     var finished: String? = nil

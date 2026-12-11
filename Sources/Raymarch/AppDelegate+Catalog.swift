@@ -18,6 +18,9 @@ extension AppDelegate {
         /// The name shown for each hit, which the index searches.
         let names: [String]
         let index: SearchIndex
+        /// [aliases] of each hit, and the hit each lowercased alias belongs to.
+        let aliases: [[String]]
+        let aliasIndex: [String: Int]
         /// Usage bonus per hit, and the order of the list with nothing typed. Usage decays over days,
         /// so these are worked out again only after a launch or once they are a minute old.
         var boosts: [Int] = []
@@ -33,16 +36,31 @@ extension AppDelegate {
 
     func catalog(at now: Date) -> Catalog {
         var c = catalogStore ?? {
-            let hits = commands.map(Hit.command) + apps.map(Hit.app)
+            // Buried apps and commands ([buried]) are left out; raymarch:dredge lists them.
+            let buriedApps = Set(config.buriedApps.map { $0.lowercased() }), buriedCommands = Set(config.buriedCommands)
+            let hits = commands.filter { !buriedCommands.contains($0.id) }.map(Hit.command)
+                + apps.filter { !buriedApps.contains($0.name.lowercased()) }.map(Hit.app)
             let names = hits.map { switch $0 { case .app(let a): a.name; case .command(let c): c.title } }
-            let searchNames = zip(hits, names).map { hit, name -> String in
-                guard case .command(let command) = hit, command.id.hasPrefix(ScriptCommand.prefix) else { return name }
-                return name + " " + command.id
+            let appAliases = Swift.Dictionary(config.appAliases.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: +)
+            let aliases = hits.map { hit -> [String] in
+                switch hit {
+                case .app(let a): appAliases[a.name.lowercased()] ?? []
+                case .command(let c): config.commandAliases[c.id] ?? []
+                }
+            }
+            var aliasIndex: [String: Int] = [:]
+            for (i, list) in aliases.enumerated() { for a in list where aliasIndex[a.lowercased()] == nil { aliasIndex[a.lowercased()] = i } }
+            let searchNames = zip(zip(hits, names), aliases).map { pair, aliases -> String in
+                let (hit, name) = pair
+                guard case .command(let command) = hit, command.id.hasPrefix(ScriptCommand.prefix) else {
+                    return ItemAliases.searchName(name, aliases)
+                }
+                return ItemAliases.searchName(name + " " + command.id, aliases)
             }
             let keys = hits.map { switch $0 { case .app(let a): "app:" + a.path; case .command(let c): "command:" + c.id } }
             let indexByKey = Swift.Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
             return Catalog(hits: hits, keys: keys, indexByKey: indexByKey,
-                           names: names, index: SearchIndex(names: searchNames))
+                           names: names, index: SearchIndex(names: searchNames), aliases: aliases, aliasIndex: aliasIndex)
         }()
         if now.timeIntervalSince(c.rankedAt) > 60 || now < c.rankedAt {
             let ranked = config.search.rankByUsage
@@ -64,7 +82,12 @@ extension AppDelegate {
         PanelMode(name: "apps", placeholder: config.appearance.placeholder) { [unowned self] q in
             let catalog = catalog(at: Date())
             let blank = Self.isBlank(q)
-            let found = blank ? (config.search.expanded ? catalog.unfiltered : []) : catalog.index.rank(q, boost: catalog.boosts)
+            var found = blank ? (config.search.expanded ? catalog.unfiltered : []) : catalog.index.rank(q, boost: catalog.boosts)
+            // The item with exactly the typed alias is first, so Enter opens it.
+            if !blank, let hit = catalog.aliasIndex[q.trimmingCharacters(in: .whitespaces).lowercased()] {
+                found.removeAll { $0 == hit }
+                found.insert(hit, at: 0)
+            }
             rootFound = found
             rootExtra = []
             var lead = activeExtensions.flatMap { $0.lead(for: q) }
@@ -153,6 +176,9 @@ extension AppDelegate {
                                                    configuration: NSWorkspace.OpenConfiguration())
                 recordLaunch(key)
             }
+            row.setAlias = { [unowned self] in presentAliasMode(.app(entry.name)) }
+            row.bury = { [unowned self] in bury(.app(entry.name)) }
+            row.aliases = aliases(for: .app(entry.name))
             if uninstallOn, UninstallExtension.offers(entry.path) {
                 row.uninstall = { [unowned self] in uninstaller.review(path: entry.path, name: entry.name) }
             }
@@ -160,6 +186,7 @@ extension AppDelegate {
         case .command(let c):
             var row = PanelItem(title: c.stateTitle?() ?? c.title, iconPath: nil,
                              symbol: c.stateSymbol?() ?? config.commandSymbols[c.id] ?? c.defaultSymbol ?? "?",
+                             image: c.stateSymbol?() == nil && config.commandSymbols[c.id] == nil ? c.image : nil,
                              kind: .command,
                              shortcut: (hotkey(for: .command(c.id)) ?? config.launcherHotkeys[c.id])?.symbols,
                              hotkeyTarget: .command(c.id),
@@ -168,6 +195,9 @@ extension AppDelegate {
                 if let typed, let withText = c.withText { withText(typed) } else { c.run() }
             }
             row.disable = { [unowned self] in disableCommand(c.id) }
+            row.bury = { [unowned self] in bury(.command(c.id)) }
+            row.setAlias = { [unowned self] in presentAliasMode(.command(c.id)) }
+            row.aliases = aliases(for: .command(c.id))
             return row
         }
     }

@@ -127,9 +127,9 @@ import Testing
 
     @Test func launcherHotkeys() throws {
         #expect(Config.standard.launcherHotkeys.isEmpty)
-        let c = try Config.parse("[hotkeys.launcher]\n\"raymarch:self_modify\" = \"cmd+s\"")
-        #expect(c.launcherHotkeys["raymarch:self_modify"]?.modifiers == [.command])
-        #expect(c.commandHotkeys["raymarch:self_modify"] == nil)
+        let c = try Config.parse("[hotkeys.launcher]\n\"ai:self_modify\" = \"cmd+s\"")
+        #expect(c.launcherHotkeys["ai:self_modify"]?.modifiers == [.command])
+        #expect(c.commandHotkeys["ai:self_modify"] == nil)
     }
 }
 
@@ -365,7 +365,7 @@ import Testing
 
     @Test func actionKeybindDefaults() {
         let k = Config.standard.keybinds
-        #expect(k.actions.first?.configString == "cmd+k" && k.setHotkey.first?.configString == "cmd+b")
+        #expect(k.actions.first?.configString == "cmd+k" && k.setHotkey.first?.configString == "cmd+h")
         #expect(k.forceQuit.first?.configString == "cmd+f" && k.quit.first?.configString == "cmd+q")
         #expect(k.restart.first?.configString == "cmd+r")
         #expect(k.zoomIn.map(\.configString) == ["cmd+=", "shift+cmd+="])

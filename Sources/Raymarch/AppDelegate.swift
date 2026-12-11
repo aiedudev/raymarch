@@ -131,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AirDropExtension(host: extensionHost), HerdrExtension(host: extensionHost), TranscribeExtension(host: extensionHost),
             SystemSettingsExtension(host: extensionHost), MenuBarExtension(host: extensionHost), WiFiExtension(host: extensionHost),
             BluetoothExtension(host: extensionHost),
-            SemanticExtension(host: extensionHost), DownloadsExtension(host: extensionHost), uninstaller,
+            SemanticExtension(host: extensionHost), AskExtension(host: extensionHost), DownloadsExtension(host: extensionHost), uninstaller,
         ]
         #if canImport(VaultKit)
         list.append(PasswordsExtension(host: extensionHost))

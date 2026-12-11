@@ -42,6 +42,9 @@ public struct Config {
     public var commandSymbols: [String: String]
     /// Ids of commands that are off: not listed, and their hotkeys do nothing.
     public var disabledCommands: Set<String>
+    /// [buried]: apps (by name) and commands (by id) left out of the root search; raymarch:dredge lists them.
+    public var buriedApps: [String]
+    public var buriedCommands: [String]
     /// Commands defined under [scripts.<id>], keyed by id without the "script:" prefix.
     public var scripts: [String: ScriptCommand]
     /// Global hotkeys set for apps, keyed by app name as written.
@@ -52,6 +55,10 @@ public struct Config {
     public var launcherHotkeys: [String: KeyCombo]
     /// Shortcuts that open apps elsewhere (e.g. AeroSpace), shown beside them; keyed by lowercased app name.
     public var appShortcuts: [String: String]
+    /// [aliases.apps]: other names that find an app, keyed by app name as written.
+    public var appAliases: [String: [String]]
+    /// [aliases.commands]: other names that find a command, keyed by command id.
+    public var commandAliases: [String: [String]]
     /// Window manager configs whose app shortcuts are imported for display.
     public var shortcutImports: [String]
     /// [extensions.<id>] tables by id; each extension reads its own.
@@ -181,7 +188,8 @@ public struct Config {
             setAlias: try combos("set_alias"),
             copy: try combos("copy"),
             uninstall: try combos("uninstall"),
-            disableCommand: try combos("disable_command")
+            disableCommand: try combos("disable_command"),
+            bury: try combos("bury")
         )
         func hotkeys(_ key: String) throws -> [String: KeyCombo] {
             try stringTable("hotkeys", key).filter { !$0.value.isEmpty }.mapValues(KeyCombo.init(parsing:))
@@ -211,6 +219,8 @@ public struct Config {
         }
         commandSymbols = try stringTable("commands", "symbols")
         disabledCommands = Set(try strings("commands", "disabled"))
+        buriedApps = try strings("buried", "apps")
+        buriedCommands = try strings("buried", "commands")
         scripts = try ScriptCommand.parse(root["scripts"])
         appHotkeys = try hotkeys("apps")
         commandHotkeys = try hotkeys("commands")
@@ -222,6 +232,23 @@ public struct Config {
             exts[id] = ExtensionSettings(id: id, table: table)
         }
         extensions = exts
+        func aliasTable(_ key: String) throws -> [String: [String]] {
+            try get("aliases", key) { v -> [String: [String]]? in
+                guard let t = v.table else { return nil }
+                var out: [String: [String]] = [:]
+                for (k, x) in t {
+                    let list: [String]
+                    if let s = x.string { list = [s] } else if let a = x.array, a.allSatisfy({ $0.string != nil }) {
+                        list = a.compactMap(\.string)
+                    } else { return nil }
+                    let clean = list.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    if !clean.isEmpty { out[k] = clean }
+                }
+                return out
+            }
+        }
+        appAliases = try aliasTable("apps")
+        commandAliases = try aliasTable("commands")
         appShortcuts = Swift.Dictionary(try stringTable("apps", "shortcuts").map { ($0.key.lowercased(), $0.value) },
                                         uniquingKeysWith: { a, _ in a })
     }

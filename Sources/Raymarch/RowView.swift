@@ -63,6 +63,8 @@ struct RowContent: Equatable {
     var kindWidth: CGFloat = 0
     /// A shortcut that opens the item elsewhere, left of the kind.
     var keys: [String] = []
+    /// Aliases of an app or a command, each in a small rounded box after the title.
+    var aliases: [String] = []
     /// The icon of the app that defines `keys`, left of them.
     var badge: CGImage?
     /// The icon, as pixels at the size it is shown.
@@ -80,7 +82,7 @@ struct RowContent: Equatable {
 
     static func == (a: RowContent, b: RowContent) -> Bool {
         a.image === b.image && a.working == b.working && a.selfModify == b.selfModify && a.finishedAgent == b.finishedAgent && a.blockedAgent == b.blockedAgent && a.badge === b.badge && a.kindWidth == b.kindWidth && a.kindAccent == b.kindAccent && a.busy == b.busy
-            && a.title == b.title && a.kind == b.kind && a.keys == b.keys
+            && a.title == b.title && a.kind == b.kind && a.keys == b.keys && a.aliases == b.aliases
     }
 }
 
@@ -88,7 +90,9 @@ struct RowContent: Equatable {
 final class RowStyle {
     let rowHeight: CGFloat, pad: CGFloat, iconSize: CGFloat
     let lines = LineCache()
-    let title: Int, kind: Int, kindAccent: Int, working: Int, selfModify: Int, finished: Int, blocked: Int
+    let title: Int, kind: Int, kindAccent: Int, working: Int, selfModify: Int, finished: Int, blocked: Int, alias: Int
+    /// The fill of an alias box, and its height.
+    let aliasFill: CGColor, aliasHeight: CGFloat, aliasBaseline: CGFloat
     let workingColor: CGColor, selfModifyColor: CGColor
     /// Side of the working ring, the size Herdr draws it beside its text.
     let ringSize: CGFloat
@@ -112,6 +116,11 @@ final class RowStyle {
         selfModifyColor = NSColor(a.selfModify).cgColor
         finished = lines.addStyle(font: font, color: NSColor(a.finishedAgent))
         blocked = lines.addStyle(font: font, color: NSColor(a.blockedAgent))
+        alias = lines.addStyle(font: keyFont, color: NSColor(a.dimmed))
+        aliasFill = NSColor(a.dimmed).withAlphaComponent(0.18).cgColor
+        aliasHeight = ceil(keyFont.ascender - keyFont.descender) + 4
+        // The box is centered on the row; the text on the box, as the key caps place theirs.
+        aliasBaseline = ((a.rowHeight - aliasHeight) / 2).rounded() + ((aliasHeight - (keyFont.ascender - keyFont.descender)) / 2).rounded(.down) + keyFont.ascender
         ringSize = (a.fontSize * 0.75).rounded()
         titleBaseline = Self.baseline(font, lineHeight: titleHeight, in: a.rowHeight)
         kindBaseline = Self.baseline(kindFont, lineHeight: LauncherPanel.lineHeight(kindFont), in: a.rowHeight)
@@ -127,6 +136,17 @@ final class RowStyle {
 
     /// Width of a kind label, with the 2pt a label leaves on each side of its text.
     func kindWidth(_ text: String) -> CGFloat { ceil(lines.line(text, style: kind).width) + 4 }
+
+    /// Space between the title and the first alias box, and between boxes; text inset inside a box.
+    let aliasGap: CGFloat = 6, aliasInset: CGFloat = 5
+
+    /// Width of one alias box.
+    func aliasWidth(_ text: String) -> CGFloat { ceil(lines.line(text, style: alias).width) + aliasInset * 2 }
+
+    /// Width the alias boxes take after the title, gaps included; 0 for none.
+    func aliasesWidth(_ aliases: [String]) -> CGFloat {
+        aliases.reduce(0) { $0 + aliasGap + aliasWidth($1) }
+    }
 }
 
 /// One result row, drawn in a single pass into a single layer: icon, title, key caps and kind.
@@ -201,6 +221,8 @@ final class RowView: NSView {
     private struct Layout {
         var titleX: CGFloat = 0
         var title: CTLine?
+        /// Where the alias boxes start, after the title.
+        var aliasX: CGFloat = 0
         var ringX: CGFloat = 0
         /// Width of the left patch: up to the end of the title.
         var leftWidth: CGFloat = 0
@@ -242,12 +264,17 @@ final class RowView: NSView {
                 l.rightX = l.badgeX
             }
         }
+        // The alias boxes keep their room; the title is cut first, down to a third of its space.
+        let room = max(0, titleRight - l.titleX - 4)
+        let aliasRoom = c.aliases.isEmpty ? 0 : min(style.aliasesWidth(c.aliases), room * 2 / 3)
         // A label keeps 2pt clear on each side of its text.
-        let title = style.lines.line(c.title, style: c.finishedAgent ? style.finished : c.blockedAgent ? style.blocked : c.selfModify ? style.selfModify : c.working ? style.working : style.title, fitting: max(0, titleRight - l.titleX - 4))
+        let title = style.lines.line(c.title, style: c.finishedAgent ? style.finished : c.blockedAgent ? style.blocked : c.selfModify ? style.selfModify : c.working ? style.working : style.title, fitting: room - aliasRoom)
         l.title = title.line
+        l.aliasX = l.titleX + 2 + title.width
+        let leftEnd = l.titleX + title.width + aliasRoom
         // Patches start and end on whole pixels, so the same pixels come out wherever a patch is put.
         l.rightX = max(0, (l.rightX * scale).rounded(.down) / scale - 1)
-        l.leftWidth = min(l.rightX, ((l.titleX + title.width + 6) * scale).rounded(.up) / scale)
+        l.leftWidth = min(l.rightX, ((leftEnd + 6) * scale).rounded(.up) / scale)
         return l
     }
 
@@ -259,6 +286,25 @@ final class RowView: NSView {
         if let title = l.title {
             ctx.textPosition = CGPoint(x: l.titleX + 2, y: style.titleBaseline)
             CTLineDraw(title, ctx)
+        }
+        drawAliases(l, in: ctx)
+    }
+
+    /// Each alias in a small filled box with rounded corners, after the title; those that don't fit are left out.
+    private func drawAliases(_ l: Layout, in ctx: CGContext) {
+        guard !content.aliases.isEmpty else { return }
+        let h = style.aliasHeight, y = ((style.rowHeight - h) / 2).rounded(), end = l.leftWidth - 2
+        var x = l.aliasX
+        for alias in content.aliases {
+            let w = style.aliasWidth(alias)
+            x += style.aliasGap
+            guard x + w <= end else { break }
+            ctx.setFillColor(style.aliasFill)
+            ctx.addPath(CGPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerWidth: 4, cornerHeight: 4, transform: nil))
+            ctx.fillPath()
+            ctx.textPosition = CGPoint(x: x + style.aliasInset, y: style.aliasBaseline)
+            CTLineDraw(style.lines.line(alias, style: style.alias).line, ctx)
+            x += w
         }
     }
 

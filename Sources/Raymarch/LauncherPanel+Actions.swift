@@ -216,6 +216,11 @@ extension LauncherPanel {
                 uninstall()
             })
         }
+        if item.bury != nil {
+            entries.append(MenuEntry(title: "Bury", keys: config.keybinds.bury.first?.symbols ?? [], inFooter: false) {
+                [unowned self] in burySelected()
+            })
+        }
         if item.disable != nil {
             entries.append(MenuEntry(title: "Disable", keys: config.keybinds.disableCommand.first?.symbols ?? [], inFooter: false) {
                 [unowned self] in disableSelected()
@@ -274,6 +279,12 @@ extension LauncherPanel {
     }
 
     /// Turns the selected command off; the list is searched again without it.
+    func burySelected() {
+        overlay = .none
+        guard selected < results.count, let bury = results[selected].bury else { return }
+        showStatus(bury())
+    }
+
     func disableSelected() {
         overlay = .none
         guard selected < results.count, let disable = results[selected].disable else { return }
