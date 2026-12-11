@@ -123,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var allExtensions: [LauncherExtension] = {
         var list: [LauncherExtension] = [
             raymarch,
-            clipboard, SnippetsExtension(host: extensionHost), symbols, CalculatorExtension(host: extensionHost), NaturalCalcExtension(host: extensionHost), BrewExtension(host: extensionHost), ScreenshotExtension { [unowned self] in NSColor(config.appearance.accent) },
+            clipboard, SnippetsExtension(host: extensionHost), symbols, CalculatorExtension(host: extensionHost), NaturalCalcExtension(host: extensionHost), BrewExtension(host: extensionHost), ScreenshotExtension(host: extensionHost) { [unowned self] in NSColor(config.appearance.accent) },
             dictionary,
             KeePassXCExtension(host: extensionHost), SpotifyExtension(),
             pdf, FilesExtension(host: extensionHost) { [unowned self] in pdf.open($0) },

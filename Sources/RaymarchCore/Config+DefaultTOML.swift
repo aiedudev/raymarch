@@ -231,6 +231,7 @@ extension Config {
     "screenshot:screen" = "display"
     "screenshot:area" = "rectangle.dashed"
     "screenshot:ocr" = "text.viewfinder"
+    "screenshot:history" = "photo.on.rectangle.angled"
     "keepassxc:search" = "key"
     "passwords:search" = "lock.shield"
     "passwords:username" = "person.text.rectangle"
@@ -442,11 +443,15 @@ extension Config {
     disabled = false     # also list items that are greyed out; choosing one does nothing
     placeholder = "search {app} menus"   # {app} = the name of the app
 
-    # Screenshots to the clipboard: screenshot:screen (every display), screenshot:area (drag a region)
-    # and screenshot:ocr (drag a region, copy its text). Needs Screen Recording permission;
-    # a grant that macOS shows as on but that does not apply is removed and asked for again.
+    # Screenshots to the clipboard (and optionally to save_path): screenshot:screen (display),
+    # screenshot:area (drag a region), screenshot:ocr (drag a region, copy its text), and
+    # screenshot:history (browse saved screenshots with preview and copy any back to the clipboard).
+    # Needs Screen Recording permission; a grant that macOS shows as on but that does not apply is
+    # removed and asked for again.
     [extensions.screenshot]
     enabled = true
+    save_path = "~/Pictures/Screenshots"   # folder to save screenshots to; empty = clipboard only
+    placeholder = "search screenshots"
 
     # KeePassXC: keepassxc:search lists a KeePassXC database's entries; Enter pastes the password.
     # Needs keepassxc-cli (brew install --cask keepassxc). The master password is asked for once and

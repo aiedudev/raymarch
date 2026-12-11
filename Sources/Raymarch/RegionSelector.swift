@@ -8,13 +8,28 @@ final class RegionSelector {
 
     private var windows: [NSWindow] = []
     private var done: ((CGRect?) -> Void)?
+    private var previousApp: NSRunningApplication?
+    private var pushedCursor = false
 
     /// `done` gets the rectangle in the coordinates of screencapture -R (points, origin at the top left
     /// of the main display), or nil after a cancel. The windows are off the screen before `done` runs.
     func begin(border: Border, color: NSColor, done: @escaping (CGRect?) -> Void) {
         guard windows.isEmpty else { return }
         self.done = done
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = (front?.processIdentifier != NSRunningApplication.current.processIdentifier) ? front : nil
+
+        // Activate Raymarch briefly while selecting so macOS honors our crosshair cursor and Escape key
+        // over any underlying app (browsers, terminals, Electron apps, etc.).
+        NSApp.activate(ignoringOtherApps: true)
+        NSCursor.crosshair.push()
+        NSCursor.crosshair.set()
+        pushedCursor = true
+
+        let mouse = NSEvent.mouseLocation
         let top = NSScreen.screens.first?.frame.maxY ?? 0
+        var keyWindow: NSWindow?
+
         for screen in NSScreen.screens {
             let frame = screen.frame
             let view = RegionView(frame: NSRect(origin: .zero, size: frame.size))
@@ -33,12 +48,24 @@ final class RegionSelector {
             window.level = .screenSaver
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             window.isReleasedWhenClosed = false
+            window.acceptsMouseMovedEvents = true
+            window.ignoresMouseEvents = false
             window.contentView = view
             window.setFrame(frame, display: true)
-            window.makeKeyAndOrderFront(nil)
-            window.makeFirstResponder(view)
+            window.orderFrontRegardless()
+            window.invalidateCursorRects(for: view)
+            if frame.contains(mouse) {
+                keyWindow = window
+            }
             windows.append(window)
         }
+
+        if let target = keyWindow ?? windows.first, let view = target.contentView {
+            target.makeKeyAndOrderFront(nil)
+            target.makeFirstResponder(view)
+            target.invalidateCursorRects(for: view)
+        }
+        NSCursor.crosshair.set()
     }
 
     private func end(_ rect: CGRect?) {
@@ -46,13 +73,22 @@ final class RegionSelector {
         self.done = nil
         windows.forEach { $0.orderOut(nil) }
         windows = []
+        if pushedCursor {
+            NSCursor.pop()
+            pushedCursor = false
+        }
         NSCursor.arrow.set()
+        if let previousApp {
+            previousApp.activate()
+            self.previousApp = nil
+        }
         done(rect)
     }
 }
 
 private final class RegionWindow: NSPanel {
     override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }
 
 private final class RegionView: NSView {
@@ -68,17 +104,24 @@ private final class RegionView: NSView {
 
     override func updateTrackingAreas() {
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeAlways, .cursorUpdate, .mouseMoved, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.activeAlways, .cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
+            owner: self
+        ))
     }
 
     override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseEntered(with event: NSEvent) { NSCursor.crosshair.set() }
     override func mouseMoved(with event: NSEvent) { NSCursor.crosshair.set() }
 
     override func mouseDown(with event: NSEvent) {
+        NSCursor.crosshair.set()
         origin = convert(event.locationInWindow, from: nil)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        NSCursor.crosshair.set()
         guard let origin else { return }
         var p = convert(event.locationInWindow, from: nil)
         p.x = min(max(p.x, bounds.minX), bounds.maxX)
