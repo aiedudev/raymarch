@@ -9,43 +9,6 @@ public enum RexAgents {
         public let windowID: String
         public let windowLabel: String
         public let blockID: String
-
-        public init(sessionID: String, sessionLabel: String, windowID: String, windowLabel: String, blockID: String) {
-            self.sessionID = sessionID
-            self.sessionLabel = sessionLabel
-            self.windowID = windowID
-            self.windowLabel = windowLabel
-            self.blockID = blockID
-        }
-
-        /// Compact `"session / window"` label for displaying which Rex session & window owns a process.
-        public var displayLocation: String {
-            let s = sessionLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-            let w = windowLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !s.isEmpty && !w.isEmpty && s != w { return "\(s) / \(w)" }
-            if !s.isEmpty { return s }
-            if !w.isEmpty { return w }
-            return sessionID
-        }
-    }
-
-    /// Extracts all process PIDs (`child.pid`, `foreground.pid`, `ancestors[].pid`) from a Rex `block.method "process"` reply.
-    public static func processPIDs(from process: Data?) -> [Int32] {
-        guard let process,
-              let json = try? JSONSerialization.jsonObject(with: process) as? [String: Any] else { return [] }
-        var pids: [Int32] = []
-        if let child = json["child"] as? [String: Any], let pid = (child["pid"] as? NSNumber)?.int32Value, pid > 1 {
-            pids.append(pid)
-        }
-        if let fg = json["foreground"] as? [String: Any], let pid = (fg["pid"] as? NSNumber)?.int32Value, pid > 1, !pids.contains(pid) {
-            pids.append(pid)
-        }
-        for anc in json["ancestors"] as? [[String: Any]] ?? [] {
-            if let pid = (anc["pid"] as? NSNumber)?.int32Value, pid > 1, !pids.contains(pid) {
-                pids.append(pid)
-            }
-        }
-        return pids
     }
 
     public struct Agent: Equatable, Sendable {

@@ -35,7 +35,6 @@ final class ProcessMonitor {
     private struct Snapshot: Sendable {
         let processes: [ProcessLists.RunningProcess]
         var ports: [ProcessLists.ListeningPort] = []
-        var rexByPID: [Int32: RexAgents.Terminal] = [:]
     }
 
     private enum SignalResult: Sendable {
@@ -63,13 +62,11 @@ final class ProcessMonitor {
 
     private let host: ExtensionHost
     private let interval: () -> Double
-    private let rexCLI: () -> String?
     private let dismiss: () -> Void
 
-    init(host: ExtensionHost, interval: @escaping () -> Double, rexCLI: @escaping () -> String? = { nil }, dismiss: @escaping () -> Void) {
+    init(host: ExtensionHost, interval: @escaping () -> Double, dismiss: @escaping () -> Void) {
         self.host = host
         self.interval = interval
-        self.rexCLI = rexCLI
         self.dismiss = dismiss
     }
 
@@ -103,9 +100,8 @@ final class ProcessMonitor {
         let list = listing.list
         listing.watch = Task { [weak self, weak listing] in
             while !Task.isCancelled {
-                let cli = self?.rexCLI()
                 let snapshot = await Task.detached(priority: .userInitiated) {
-                    await Self.scan(list, rexCLI: cli)
+                    Result { try Self.scan(list) }
                 }.value
                 guard !Task.isCancelled, let delay = self?.publish(snapshot, to: listing) else { return }
                 try? await Task.sleep(for: .seconds(delay))
@@ -130,20 +126,7 @@ final class ProcessMonitor {
             let eligible = snapshot.processes.filter {
                 $0.pid != myPID && !ProcessLists.isProtectedSystemProcess($0)
             }
-            let rexByPID = snapshot.rexByPID
-            let currentRexCLI = rexCLI()
-
-            func matchesRex(_ pid: Int32, query: String) -> Bool {
-                guard !query.isEmpty, let term = rexByPID[pid] else { return false }
-                return "rex".localizedCaseInsensitiveContains(query)
-                    || term.displayLocation.localizedCaseInsensitiveContains(query)
-                    || term.sessionLabel.localizedCaseInsensitiveContains(query)
-                    || term.windowLabel.localizedCaseInsensitiveContains(query)
-            }
-
-            let groups = ProcessLists.grouped(eligible, by: listing.sortOrder).filter { group in
-                group.matches(typed) || group.processes.contains { matchesRex($0.pid, query: typed) }
-            }
+            let groups = ProcessLists.grouped(eligible, by: listing.sortOrder).filter { $0.matches(typed) }
             guard !groups.isEmpty else { break }
 
             let sortLabel = listing.sortOrder == .cpu ? "Sort by Memory" : "Sort by CPU"
@@ -164,33 +147,15 @@ final class ProcessMonitor {
                 return (nil, ProcessLists.toolSymbol(for: name), nil)
             }
 
-            func rexPrefix(for pid: Int32) -> String {
-                guard let term = rexByPID[pid] else { return "" }
-                return "Rex: \(term.displayLocation) · "
-            }
-
             for group in groups {
                 if group.processes.count == 1, let process = group.processes.first {
                     let cpu = String(format: "%.1f%%", process.cpu)
                     let memory = formatMemory(process.residentKiB)
                     let icon = iconFields(name: process.name, appPath: process.appPath)
-                    let rexTerm = rexByPID[process.pid]
-                    var extra: [(title: String, keys: [String], run: () -> Void)] = [
+                    let extra: [(title: String, keys: [String], run: () -> Void)] = [
                         (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
                             instantKill([process], signal: .terminate, listing: listing)
                         }),
-                    ]
-                    if let rexTerm, let cli = currentRexCLI {
-                        extra.append((title: "Focus in Rex (\(rexTerm.displayLocation))", keys: [], run: { [unowned self] in
-                            dismiss()
-                            RexExtension.focus(rexTerm, cli: cli)
-                        }))
-                        extra.append((title: "Close Rex Pane", keys: [], run: { [unowned self] in
-                            dismiss()
-                            RexExtension.closeBlock(rexTerm, cli: cli)
-                        }))
-                    }
-                    extra += [
                         (title: "Copy Process Name", keys: [], run: { [unowned self] in
                             Self.copyToPasteboard(process.name)
                             dismiss()
@@ -204,17 +169,13 @@ final class ProcessMonitor {
                             host.refresh(list.command)
                         }),
                     ]
-                    let openRex: (String, () -> Void)? = if let rexTerm, let cli = currentRexCLI {
-                        ("Focus in Rex", { RexExtension.focus(rexTerm, cli: cli) })
-                    } else { nil }
                     let item = PanelItem(
                         title: process.name,
                         iconPath: icon.iconPath,
                         symbol: icon.symbol,
                         image: icon.image,
-                        kind: ItemKind(label: "\(rexPrefix(for: process.pid))\(cpu) · \(memory) · PID \(process.pid)", standalone: true),
+                        kind: ItemKind(label: "\(cpu) · \(memory) · PID \(process.pid)", standalone: true),
                         keepsOpen: false,
-                        openInApp: openRex,
                         copy: (title: "Copy PID", run: { Self.copyToPasteboard(String(process.pid)) }),
                         launchTitle: "Kill Process",
                         extraActions: extra
@@ -234,16 +195,6 @@ final class ProcessMonitor {
                 let groupKey = group.key
                 let groupPath = group.appPath ?? group.processes.first?.path ?? group.key
                 let icon = iconFields(name: group.name, appPath: group.appPath)
-
-                let rexLocations = Set(group.processes.compactMap { rexByPID[$0.pid]?.displayLocation })
-                let groupRexTag: String
-                if rexLocations.count == 1, let only = rexLocations.first {
-                    groupRexTag = "Rex: \(only) · "
-                } else if rexLocations.count > 1 {
-                    groupRexTag = "Rex (\(rexLocations.count) windows) · "
-                } else {
-                    groupRexTag = ""
-                }
 
                 let toggleExpand: () -> Void = { [unowned self] in
                     if listing.expandedGroups.contains(groupKey) {
@@ -278,7 +229,7 @@ final class ProcessMonitor {
                     iconPath: icon.iconPath,
                     symbol: icon.symbol,
                     image: icon.image,
-                    kind: ItemKind(label: "\(groupRexTag)\(cpu) · \(memory) · \(group.processes.count) procs", standalone: true),
+                    kind: ItemKind(label: "\(cpu) · \(memory) · \(group.processes.count) procs", standalone: true),
                     keepsOpen: false,
                     copy: (title: "Copy PIDs", run: {
                         Self.copyToPasteboard(group.processes.map { String($0.pid) }.joined(separator: " "))
@@ -299,32 +250,17 @@ final class ProcessMonitor {
                 entries.append(("group:\(group.key)", header))
 
                 if isExpanded {
-                    let children = autoExpand
-                        ? group.processes.filter { $0.matches(typed) || matchesRex($0.pid, query: typed) }
-                        : group.processes
+                    let children = autoExpand ? group.processes.filter { $0.matches(typed) } : group.processes
                     for child in children {
                         let childCPU = String(format: "%.1f%%", child.cpu)
                         let childMem = formatMemory(child.residentKiB)
-                        let childRex = rexByPID[child.pid]
-                        var childExtra: [(title: String, keys: [String], run: () -> Void)] = [
+                        let childExtra: [(title: String, keys: [String], run: () -> Void)] = [
                             (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
                                 instantKill([child], signal: .terminate, listing: listing)
                             }),
                             (title: "Kill All \(group.name) (\(group.processes.count))", keys: [], run: { [unowned self] in
                                 instantKill(group.processes, signal: .kill, listing: listing)
                             }),
-                        ]
-                        if let childRex, let cli = currentRexCLI {
-                            childExtra.append((title: "Focus in Rex (\(childRex.displayLocation))", keys: [], run: { [unowned self] in
-                                dismiss()
-                                RexExtension.focus(childRex, cli: cli)
-                            }))
-                            childExtra.append((title: "Close Rex Pane", keys: [], run: { [unowned self] in
-                                dismiss()
-                                RexExtension.closeBlock(childRex, cli: cli)
-                            }))
-                        }
-                        childExtra += [
                             (title: "Collapse \(group.name)", keys: [], run: { [unowned self] in
                                 listing.expandedGroups.remove(groupKey)
                                 host.refresh(list.command)
@@ -342,16 +278,12 @@ final class ProcessMonitor {
                                 host.refresh(list.command)
                             }),
                         ]
-                        let openChildRex: (String, () -> Void)? = if let childRex, let cli = currentRexCLI {
-                            ("Focus in Rex", { RexExtension.focus(childRex, cli: cli) })
-                        } else { nil }
                         let childItem = PanelItem(
                             title: "  \(child.name)",
                             iconPath: nil,
                             symbol: "arrow.turn.down.right",
-                            kind: ItemKind(label: "\(rexPrefix(for: child.pid))\(childCPU) · \(childMem) · PID \(child.pid)", standalone: true),
+                            kind: ItemKind(label: "\(childCPU) · \(childMem) · PID \(child.pid)", standalone: true),
                             keepsOpen: false,
-                            openInApp: openChildRex,
                             copy: (title: "Copy PID", run: { Self.copyToPasteboard(String(child.pid)) }),
                             launchTitle: "Kill Process",
                             extraActions: childExtra,
@@ -505,33 +437,23 @@ final class ProcessMonitor {
 
     // MARK: System calls (off the main thread)
 
-    private nonisolated static func scan(_ list: List, rexCLI: String?) async -> Result<Snapshot, Error> {
-        do {
-            // Read process identities (+ PPID for Rex ancestry) and Rex terminal PIDs in parallel.
-            async let rexTask: [(terminal: RexAgents.Terminal, pids: [Int32])] = {
-                guard list == .kill, let cli = rexCLI else { return [] }
-                return await RexExtension.terminalPIDs(cli)
-            }()
-            let result = try run("/bin/ps", ["-axww", "-o", "pid=,ppid=,pcpu=,rss=,lstart=,comm="])
-            guard result.status == 0 else { throw CocoaError(.fileReadUnknown) }
-            let processes = ProcessLists.processesWithPPID(result.output)
-            var ports: [ProcessLists.ListeningPort] = []
-            if list == .ports {
-                // TCP and UDP are ORed by lsof. The LISTEN state applies to TCP only.
-                let result = try run("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-iUDP", "-F0pcPn"])
-                ports = ProcessLists.listeningPorts(result.output)
-                // lsof exits 1 if no files match its selectors.
-                guard result.status == 0 || (result.status == 1 && (result.output.isEmpty || !ports.isEmpty)) else {
-                    NSLog("raymarch: lsof: \(result.output)")
-                    throw CocoaError(.fileReadUnknown)
-                }
+    private nonisolated static func scan(_ list: List) throws -> Snapshot {
+        // Read process identities first. A socket found later can then never pick up an identity
+        // from a process that reused its PID after the lsof scan.
+        let result = try run("/bin/ps", ["-axww", "-o", "pid=,pcpu=,rss=,lstart=,comm="])
+        guard result.status == 0 else { throw CocoaError(.fileReadUnknown) }
+        var ports: [ProcessLists.ListeningPort] = []
+        if list == .ports {
+            // TCP and UDP are ORed by lsof. The LISTEN state applies to TCP only.
+            let result = try run("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-iUDP", "-F0pcPn"])
+            ports = ProcessLists.listeningPorts(result.output)
+            // lsof exits 1 if no files match its selectors.
+            guard result.status == 0 || (result.status == 1 && (result.output.isEmpty || !ports.isEmpty)) else {
+                NSLog("raymarch: lsof: \(result.output)")
+                throw CocoaError(.fileReadUnknown)
             }
-            let rexTerminals = await rexTask
-            let rexByPID = ProcessLists.resolveRexLocations(processes: processes, terminalPIDs: rexTerminals)
-            return .success(Snapshot(processes: processes, ports: ports, rexByPID: rexByPID))
-        } catch {
-            return .failure(error)
         }
+        return Snapshot(processes: ProcessLists.processes(result.output), ports: ports)
     }
 
     private nonisolated static func send(_ signal: Signal, to target: ProcessLists.RunningProcess, admin: Bool) -> SignalResult {

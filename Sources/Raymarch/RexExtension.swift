@@ -199,39 +199,9 @@ final class RexExtension: LauncherExtension {
         if !r.ok { NSLog("raymarch: rex: tab not muted") }
     }
 
-    /// Maps every open Rex terminal block to its child/foreground process PIDs (never starts Rex if stopped).
-    nonisolated static func terminalPIDs(_ cli: String) async -> [(terminal: RexAgents.Terminal, pids: [Int32])] {
-        let list = await rex(cli, ["api", "call", "session.list"])
-        guard list.ok else { return [] }
-        let sessions = RexAgents.sessions(list: list.data)
-        let terminals = await withTaskGroup(of: [RexAgents.Terminal].self) { group in
-            for s in sessions {
-                group.addTask { RexAgents.terminals(view: await rex(cli, ["api", "call", "-s", s, "session.view"]).data) }
-            }
-            return await group.reduce(into: []) { $0 += $1 }
-        }
-        return await withTaskGroup(of: (RexAgents.Terminal, [Int32]).self) { group in
-            for t in terminals {
-                group.addTask {
-                    let args = #"{"block_id":"\#(t.blockID)","method":"process"}"#
-                    let r = await rex(cli, ["api", "call", "-s", t.sessionID, "block.method", args])
-                    let pids = r.ok ? RexAgents.processPIDs(from: r.data) : []
-                    return (t, pids)
-                }
-            }
-            return await group.reduce(into: []) { if !$1.1.isEmpty { $0.append($1) } }
-        }
-    }
-
-    /// Closes a single Rex terminal pane cleanly.
-    static func closeBlock(_ t: RexAgents.Terminal, cli: String) {
-        Task {
-            _ = await Self.rex(cli, ["block", "close", "-s", t.sessionID, t.blockID])
-        }
-    }
-
-    /// Brings Rex forward on the given session, window, and terminal pane.
-    static func focus(_ t: RexAgents.Terminal, cli: String) {
+    /// Brings Rex forward on the agent's session, tab and pane.
+    private func show(_ t: RexAgents.Terminal) {
+        guard let cli else { return }
         Task {
             if let app = await Self.appClient(cli) {
                 _ = await Self.rex(cli, ["-C", app, "do", "session.select", "session_id=\(t.sessionID)", "window_id=\(t.windowID)"])
@@ -241,11 +211,5 @@ final class RexExtension: LauncherExtension {
                 _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             }
         }
-    }
-
-    /// Brings Rex forward on the agent's session, tab and pane.
-    private func show(_ t: RexAgents.Terminal) {
-        guard let cli else { return }
-        Self.focus(t, cli: cli)
     }
 }

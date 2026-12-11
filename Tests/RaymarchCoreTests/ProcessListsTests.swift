@@ -1,4 +1,3 @@
-import Foundation
 import Testing
 @testable import RaymarchCore
 
@@ -110,29 +109,18 @@ import Testing
         #expect(ProcessLists.toolSymbol(for: "zsh") == "terminal")
     }
 
-    @Test func resolvesRexTerminalOwnershipThroughParentChain() {
+    @Test func resolvesSymlinkedBundlesSoRexServerGroupsSeparatelyFromRexClient() {
         let output = """
-              49988     1   0.0   2000 Mon Dec  7 19:00:46 2026     /usr/bin/login
-              49989 49988   0.5   4000 Mon Dec  7 19:00:47 2026     /bin/zsh
-              50010 49989  12.0  40000 Mon Dec  7 19:00:48 2026     /opt/homebrew/bin/nvim
-              50011 50010   3.0  80000 Mon Dec  7 19:00:49 2026     /opt/homebrew/bin/lua-language-server
-              60000     1   1.0  10000 Mon Dec  7 19:00:50 2026     /Applications/Zed.app/Contents/MacOS/zed
+              844   2.0  15000 Mon Dec  7 19:00:46 2026     /Users/me/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex
+             1047   1.0  10000 Mon Dec  7 19:00:47 2026     /Users/me/Library/Application Support/com.superlogical.rex/RexServer/Versions/2338/Rex Server.app/Contents/MacOS/rex
+              952   8.0  80000 Mon Dec  7 19:00:48 2026     /Users/me/Applications/Rex.app/Contents/MacOS/Rex
             """
-        let procs = ProcessLists.processesWithPPID(output)
-        #expect(procs.count == 5)
-        #expect(procs.first { $0.pid == 50011 }?.ppid == 50010)
-
-        let procJSON = Data(#"{"child":{"pid":49988,"name":"login"},"foreground":{"pid":50010,"name":"nvim"}}"#.utf8)
-        let pids = RexAgents.processPIDs(from: procJSON)
-        #expect(pids == [49988, 50010])
-
-        let term = RexAgents.Terminal(sessionID: "s1", sessionLabel: "raymarch", windowID: "w1", windowLabel: "dev", blockID: "b1")
-        #expect(term.displayLocation == "raymarch / dev")
-
-        let resolved = ProcessLists.resolveRexLocations(processes: procs, terminalPIDs: [(term, pids)])
-        #expect(resolved[49989] == term)
-        #expect(resolved[50010] == term)
-        #expect(resolved[50011] == term) // grandchild inherits Rex window
-        #expect(resolved[60000] == nil)
+        let rows = ProcessLists.processes(output)
+        let groups = ProcessLists.grouped(rows, by: .cpu) { path in
+            path.replacingOccurrences(of: "/Versions/Current/", with: "/Versions/2338/")
+        }
+        #expect(groups.map(\.name) == ["Rex", "Rex Server"])
+        #expect(groups[0].processes.map(\.pid) == [952])
+        #expect(groups[1].processes.map(\.pid) == [844, 1047])
     }
 }

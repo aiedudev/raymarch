@@ -151,10 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var dictionary = DictionaryExtension(host: extensionHost) { [unowned self] in panel.isVisible }
     /// Kept by name: the files extension opens PDFs through it.
     private lazy var pdf = PDFExtension(host: extensionHost)
-    lazy var processMonitor = ProcessMonitor(host: extensionHost, interval: { [unowned self] in config.macosRefresh }, rexCLI: { [unowned self] in
-        let setting = (try? config.extensions["rex"]?.path("cli")) ?? ""
-        return RexExtension.findCLI(setting)
-    }, dismiss: { [unowned self] in
+    lazy var processMonitor = ProcessMonitor(host: extensionHost, interval: { [unowned self] in config.macosRefresh }, dismiss: { [unowned self] in
         if panel.isVisible { panel.dismiss() }
     })
     lazy var diskEjector = DiskEjectorController(host: extensionHost)
