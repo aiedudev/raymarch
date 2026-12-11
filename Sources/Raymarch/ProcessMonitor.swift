@@ -170,7 +170,7 @@ final class ProcessMonitor {
                         }),
                     ]
                     let item = PanelItem(
-                        title: process.name,
+                        title: process.appPath != nil ? group.name : process.name,
                         iconPath: icon.iconPath,
                         symbol: icon.symbol,
                         image: icon.image,

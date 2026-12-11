@@ -1,0 +1,325 @@
+import AppKit
+import RaymarchCore
+
+/// Full-panel zoomable image preview for `screenshot:gallery` (Enter) and `clipboard:history` (`Ctrl+Enter`).
+/// Supports `+` / `=` zoom in, `-` zoom out, `0` reset to 100% actual size, `f` fit to panel,
+/// `⌘C` copy image, trackpad/arrow panning when zoomed, and `Esc` / `Ctrl+Enter` to return.
+@MainActor
+final class ImageLightboxView: NSView {
+    private let theme: Config.Appearance
+    private let titleText: String
+    private let onCopy: () -> Void
+    private let onClose: () -> Void
+
+    private let headerBar = NSView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let zoomLabel = NSTextField(labelWithString: "Fit")
+    private let headerDivider = NSView()
+    private let scrollView = NSScrollView()
+    private let documentContainer = CenteringImageContainer()
+    private let imageView = NSImageView()
+    private let footerDivider = NSView()
+    private let footerBar = NSView()
+    private let hintLabel = NSTextField(labelWithString: "+ / - Zoom   ·   0 Actual Size   ·   f Fit   ·   ⌘C Copy   ·   Esc Back")
+    private let statusLabel = NSTextField(labelWithString: "")
+
+    private var loadedImage: NSImage?
+    /// `nil` = fit to viewport; otherwise explicit scale relative to 1:1 points (e.g. `1.0` = 100% actual size).
+    private var zoomScale: CGFloat? = nil
+    private var statusClear: DispatchWorkItem?
+
+    private static let minZoom: CGFloat = 0.1
+    private static let maxZoom: CGFloat = 8.0
+    private static let zoomStep: CGFloat = 1.25
+
+    init(
+        title: String,
+        url: URL,
+        decrypt: (@Sendable (Data) -> Data?)? = nil,
+        appearance: Config.Appearance,
+        font: NSFont,
+        onCopy: @escaping () -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.theme = appearance
+        self.titleText = title
+        self.onCopy = onCopy
+        self.onClose = onClose
+        super.init(frame: .zero)
+        buildUI(font: font)
+        loadImage(from: url, decrypt: decrypt)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private func buildUI(font: NSFont) {
+        let fg = NSColor(theme.foreground)
+        let dim = NSColor(theme.dimmed)
+        let border = NSColor(theme.border)
+
+        headerBar.wantsLayer = true
+        headerDivider.wantsLayer = true
+        headerDivider.layer?.backgroundColor = border.cgColor
+        footerDivider.wantsLayer = true
+        footerDivider.layer?.backgroundColor = border.cgColor
+        footerBar.wantsLayer = true
+
+        titleLabel.stringValue = titleText
+        titleLabel.font = NSFont(descriptor: font.fontDescriptor, size: theme.fontSize * 0.9) ?? font
+        titleLabel.textColor = fg
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+
+        zoomLabel.font = NSFont.monospacedDigitSystemFont(ofSize: theme.fontSize * 0.85, weight: .medium)
+        zoomLabel.textColor = dim
+        zoomLabel.alignment = .right
+
+        hintLabel.font = NSFont(descriptor: font.fontDescriptor, size: theme.fontSize * 0.78) ?? font
+        hintLabel.textColor = dim
+
+        statusLabel.font = NSFont(descriptor: font.fontDescriptor, size: theme.fontSize * 0.78) ?? font
+        statusLabel.textColor = NSColor(theme.accent)
+        statusLabel.alignment = .right
+
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.imageAlignment = .alignCenter
+        documentContainer.addSubview(imageView)
+
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.documentView = documentContainer
+
+        headerBar.addSubview(titleLabel)
+        headerBar.addSubview(zoomLabel)
+        footerBar.addSubview(hintLabel)
+        footerBar.addSubview(statusLabel)
+        [headerBar, headerDivider, scrollView, footerDivider, footerBar].forEach(addSubview)
+    }
+
+    private func loadImage(from url: URL, decrypt: (@Sendable (Data) -> Data?)?) {
+        Task.detached(priority: .userInitiated) {
+            guard let raw = try? Data(contentsOf: url) else { return }
+            let data = decrypt?(raw) ?? raw
+            guard let rep = NSBitmapImageRep(data: data) else { return }
+            let image = NSImage(size: NSSize(width: rep.pixelsWide, height: rep.pixelsHigh))
+            image.addRepresentation(rep)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.loadedImage = image
+                self.imageView.image = image
+                self.updateZoomLayout()
+            }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let pad = theme.padding
+        let headerH: CGFloat = 34
+        let footerH: CGFloat = 30
+        let w = bounds.width
+        let h = bounds.height
+
+        headerBar.frame = NSRect(x: 0, y: 0, width: w, height: headerH)
+        let zoomW: CGFloat = 72
+        zoomLabel.frame = NSRect(x: w - pad - zoomW, y: (headerH - 18) / 2, width: zoomW, height: 18)
+        titleLabel.frame = NSRect(x: pad, y: (headerH - 18) / 2, width: max(40, w - pad * 3 - zoomW), height: 18)
+        headerDivider.frame = NSRect(x: 0, y: headerH, width: w, height: 1)
+
+        footerBar.frame = NSRect(x: 0, y: h - footerH, width: w, height: footerH)
+        footerDivider.frame = NSRect(x: 0, y: h - footerH - 1, width: w, height: 1)
+        let statusW: CGFloat = 80
+        statusLabel.frame = NSRect(x: w - pad - statusW, y: (footerH - 16) / 2, width: statusW, height: 16)
+        hintLabel.frame = NSRect(x: pad, y: (footerH - 16) / 2, width: max(40, w - pad * 3 - statusW), height: 16)
+
+        scrollView.frame = NSRect(x: 0, y: headerH + 1, width: w, height: max(0, h - headerH - footerH - 2))
+        updateZoomLayout()
+    }
+
+    /// Natural display size in points (Retina-aware: uses backing scale factor so 100% is true 1:1 on screen).
+    private func actualPointSize(for image: NSImage) -> NSSize {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        guard let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 else {
+            return image.size
+        }
+        return NSSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
+    }
+
+    private func fitScale(for actual: NSSize, in viewport: NSSize) -> CGFloat {
+        guard actual.width > 0, actual.height > 0, viewport.width > 0, viewport.height > 0 else { return 1.0 }
+        let pad: CGFloat = theme.padding * 2
+        let availW = max(1, viewport.width - pad)
+        let availH = max(1, viewport.height - pad)
+        return min(1.0, min(availW / actual.width, availH / actual.height))
+    }
+
+    private func updateZoomLayout() {
+        let viewport = scrollView.contentSize
+        guard let image = loadedImage else {
+            documentContainer.frame = NSRect(origin: .zero, size: viewport)
+            return
+        }
+        let actual = actualPointSize(for: image)
+        let scale = zoomScale ?? fitScale(for: actual, in: viewport)
+        let imgW = max(1, (actual.width * scale).rounded())
+        let imgH = max(1, (actual.height * scale).rounded())
+        let docW = max(viewport.width, imgW + theme.padding * 2)
+        let docH = max(viewport.height, imgH + theme.padding * 2)
+
+        documentContainer.frame = NSRect(x: 0, y: 0, width: docW, height: docH)
+        imageView.frame = NSRect(
+            x: ((docW - imgW) / 2).rounded(),
+            y: ((docH - imgH) / 2).rounded(),
+            width: imgW,
+            height: imgH
+        )
+
+        if let zoomScale {
+            zoomLabel.stringValue = "\(Int((zoomScale * 100).rounded()))%"
+        } else {
+            let pct = Int((scale * 100).rounded())
+            zoomLabel.stringValue = "Fit (\(pct)%)"
+        }
+    }
+
+    private func zoom(by factor: CGFloat) {
+        guard let image = loadedImage else { return }
+        let actual = actualPointSize(for: image)
+        let current = zoomScale ?? fitScale(for: actual, in: scrollView.contentSize)
+        let next = min(Self.maxZoom, max(Self.minZoom, current * factor))
+        zoomScale = next
+        updateZoomLayout()
+        centerScrollView()
+    }
+
+    private func resetActualSize() {
+        zoomScale = 1.0
+        updateZoomLayout()
+        centerScrollView()
+    }
+
+    private func resetFit() {
+        zoomScale = nil
+        updateZoomLayout()
+        centerScrollView()
+    }
+
+    private func centerScrollView() {
+        let clip = scrollView.contentView
+        let doc = documentContainer.frame.size
+        let vis = clip.bounds.size
+        let x = max(0, (doc.width - vis.width) / 2)
+        let y = max(0, (doc.height - vis.height) / 2)
+        clip.scroll(to: NSPoint(x: x, y: y))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    private func pan(dx: CGFloat, dy: CGFloat) {
+        let clip = scrollView.contentView
+        let doc = documentContainer.frame.size
+        let vis = clip.bounds.size
+        let cur = clip.bounds.origin
+        let x = min(max(0, doc.width - vis.width), max(0, cur.x + dx))
+        let y = min(max(0, doc.height - vis.height), max(0, cur.y + dy))
+        clip.scroll(to: NSPoint(x: x, y: y))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    private func flashStatus(_ text: String) {
+        statusClear?.cancel()
+        statusLabel.stringValue = text
+        let work = DispatchWorkItem { [weak self] in self?.statusLabel.stringValue = "" }
+        statusClear = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
+    }
+
+    /// Handles keyboard events forwarded by `LauncherPanel` when this lightbox is mounted as `customView`.
+    func handleKey(_ event: NSEvent) -> Bool {
+        let mods = Modifiers(event.modifierFlags)
+        let code = event.keyCode
+        let chars = event.charactersIgnoringModifiers ?? ""
+
+        // Esc or Ctrl+Enter closes back to the list
+        if code == 53 || (mods == .control && (code == 36 || code == 76)) {
+            onClose()
+            return true
+        }
+        // Cmd+C copies the image
+        if mods == .command && chars.lowercased() == "c" {
+            onCopy()
+            flashStatus("Copied")
+            return true
+        }
+        // + / = (plain, Shift, Cmd, or numpad +) zooms in
+        if chars == "+" || chars == "=" || code == 24 || code == 69 {
+            zoom(by: Self.zoomStep)
+            return true
+        }
+        // - / _ (plain, Cmd, or numpad -) zooms out
+        if chars == "-" || chars == "_" || code == 27 || code == 78 {
+            zoom(by: 1.0 / Self.zoomStep)
+            return true
+        }
+        // 0 (plain, Cmd, or numpad 0) resets to 100% actual size
+        if chars == "0" || code == 29 || code == 82 {
+            resetActualSize()
+            return true
+        }
+        // f fits back into the panel
+        if mods.isEmpty && chars.lowercased() == "f" {
+            resetFit()
+            return true
+        }
+        // Arrow keys / Ctrl+hjkl pan when zoomed
+        let step: CGFloat = 48
+        if code == 123 || (mods == .control && code == KeyCombo.keyCodes["h"]) { pan(dx: -step, dy: 0); return true }
+        if code == 124 || (mods == .control && code == KeyCombo.keyCodes["l"]) { pan(dx: step, dy: 0); return true }
+        if code == 126 || (mods == .control && code == KeyCombo.keyCodes["k"]) { pan(dx: 0, dy: -step); return true }
+        if code == 125 || (mods == .control && code == KeyCombo.keyCodes["j"]) { pan(dx: 0, dy: step); return true }
+        return true
+    }
+
+    /// Convenience factory for a `PanelMode` hosting this lightbox.
+    static func mode(
+        name: String,
+        title: String,
+        url: URL,
+        decrypt: (@Sendable (Data) -> Data?)? = nil,
+        onCopy: @escaping () -> Void,
+        onClose: @escaping () -> Void
+    ) -> PanelMode {
+        var viewRef: ImageLightboxView?
+        return PanelMode(
+            name: name,
+            placeholder: "",
+            search: { _ in .empty },
+            onClose: onClose,
+            staysOpen: true,
+            customView: { appearance, font in
+                let view = ImageLightboxView(
+                    title: title,
+                    url: url,
+                    decrypt: decrypt,
+                    appearance: appearance,
+                    font: font,
+                    onCopy: onCopy,
+                    onClose: onClose
+                )
+                viewRef = view
+                return view
+            },
+            handleKey: { event in
+                viewRef?.handleKey(event) ?? false
+            }
+        )
+    }
+}
+
+private final class CenteringImageContainer: NSView {
+    override var isFlipped: Bool { true }
+}

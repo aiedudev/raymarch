@@ -11,6 +11,7 @@ final class ClipboardExtension: LauncherExtension {
     let monitor = ClipboardMonitor()
     private var paste = true
     private var placeholder = ""
+    private var lastQuery = ""
     private var typewriteDelay = 8
     private var typing: Task<Void, Never>?
     /// Escape, taken from every app while the typing goes on; it stops the typing.
@@ -84,22 +85,49 @@ final class ClipboardExtension: LauncherExtension {
     /// Entries beside a detail pane: the text, or the image, above where and when it was copied.
     var mode: PanelMode {
         PanelMode(name: "clipboard", placeholder: placeholder, search: { [unowned self] q in
+            lastQuery = q
             let found = monitor.history.search(q, limit: .max)
             let points = (host.iconPoints)()
             return PanelResults(count: found.count) { [unowned self] i in
                 let entry = found[i]
                 let thumb = entry.image.flatMap { monitor.thumbnail($0, points: points) }
+                let previewAction: (() -> Void)? = entry.image.map { img in
+                    { [unowned self] in openImagePreview(entry, image: img) }
+                }
+                var extra: [(title: String, keys: [String], run: () -> Void)] = []
+                if let previewAction {
+                    extra.append(("Large Preview", ["⌃", "↩"], previewAction))
+                }
                 return PanelItem(title: entry.preview, iconPath: nil, symbol: thumb != nil ? nil : entry.image == nil ? "doc.text" : "photo", image: thumb,
                                  detail: { [unowned self] in detail(entry) },
                                  copy: paste ? ("Copy", { [unowned self] in monitor.copy(entry) }) : nil,
-                                 launchTitle: paste ? "Paste" : "Copy") { [unowned self] in
+                                 launchTitle: paste ? "Paste" : "Copy",
+                                 extraActions: extra,
+                                 onQuickPreview: previewAction) { [unowned self] in
                     monitor.copy(entry)
                     if paste { host.paste() }
                 }
             }
         }, onClose: { [unowned self] in
+            lastQuery = ""
             host.root("")
         }, showsDetail: true)
+    }
+
+    private func openImagePreview(_ entry: ClipEntry, image: ClipImage) {
+        let returnQuery = lastQuery
+        let url = monitor.imageURL(image)
+        let decrypt = monitor.imageDecryptor()
+        let title = "\(entry.preview) · \(image.width) × \(image.height)"
+        let previewMode = ImageLightboxView.mode(
+            name: "clipboard-image-preview",
+            title: title,
+            url: url,
+            decrypt: decrypt,
+            onCopy: { [unowned self] in monitor.copy(entry) },
+            onClose: { [unowned self] in host.show(mode, returnQuery) }
+        )
+        host.show(previewMode, "")
     }
 
     private static let copiedFormat: DateFormatter = {

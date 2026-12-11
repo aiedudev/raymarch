@@ -53,6 +53,7 @@ public enum ProcessLists {
         let p = process.path
         if p.hasPrefix("/System/Library/PrivateFrameworks/")
             || p.hasPrefix("/System/Library/Frameworks/")
+            || p.hasPrefix("/System/Library/DriverExtensions/")
             || p.hasPrefix("/usr/libexec/")
             || p.hasPrefix("/sbin/") {
             return true
@@ -114,9 +115,9 @@ public enum ProcessLists {
         }
     }
 
-    /// Bundles processes sharing the same `.app` bundle (or executable path for non-app processes),
-    /// resolving symlinks (e.g. `Versions/Current/Rex Server.app` -> `Versions/2338/Rex Server.app`)
-    /// so versioned server/helper bundles group together while staying separate from client apps.
+    /// Bundles processes sharing the same `.app` bundle name (e.g. `Versions/Current/Rex Server.app`
+    /// and `Versions/2338/Rex Server.app` both group under `Rex Server`, separate from `Rex.app`)
+    /// or executable path for non-app processes, summing CPU and memory and sorting by `order`.
     public static func grouped(
         _ processes: [RunningProcess],
         by order: SortOrder,
@@ -124,8 +125,12 @@ public enum ProcessLists {
     ) -> [ProcessGroup] {
         var buckets: [String: [RunningProcess]] = [:]
         for p in processes {
-            let rawKey = p.appPath ?? p.path
-            let key = resolvePath(rawKey)
+            let key: String
+            if let appPath = p.appPath {
+                key = "app:\((appPath as NSString).lastPathComponent)"
+            } else {
+                key = resolvePath(p.path)
+            }
             buckets[key, default: []].append(p)
         }
         let groups: [ProcessGroup] = buckets.map { key, list in

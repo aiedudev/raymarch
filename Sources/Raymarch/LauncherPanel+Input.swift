@@ -91,6 +91,10 @@ extension LauncherPanel {
             dismiss(restoreFocus: false)
             open.run()
         }
+        else if combo.modifiers == .control, (combo.keyCode == 36 || combo.keyCode == 76),
+                selected < results.count, let preview = results[selected].onQuickPreview {
+            preview()
+        }
         else if k.launch.contains(combo) { if mode.allowsLaunchRepeat || !event.isARepeat { launchSelected() } }
         else if k.close.contains(combo) { if let back = mode.onClose { back() } else { dismiss() } }
         else if let n = Self.digits[combo.keyCode], combo.modifiers == .command {

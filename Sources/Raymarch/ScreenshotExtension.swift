@@ -389,11 +389,16 @@ final class ScreenshotExtension: LauncherExtension {
                     iconPath: nil,
                     symbol: thumb != nil ? nil : "photo",
                     image: thumb,
+                    keepsOpen: true,
                     detail: { [unowned self] in detail(for: entry, query: activeQuery) },
                     openInApp: ("Open in Preview", { NSWorkspace.shared.open(entry.url) }),
                     copy: ("Copy", { [unowned self] in copyScreenshot(entry) }),
-                    launchTitle: "Copy",
+                    launchTitle: "Large Preview",
                     extraActions: [
+                        ("Copy Image", [], { [unowned self] in
+                            copyScreenshot(entry)
+                            host.present(historyMode, "")
+                        }),
                         ("Copy Text (OCR)", [], { [unowned self] in copyScreenshotText(entry) }),
                         ("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) }),
                         ("Move to Trash", [], { [unowned self] in
@@ -402,15 +407,31 @@ final class ScreenshotExtension: LauncherExtension {
                             host.refresh("screenshots")
                         }),
                         ("Clear OCR Cache", [], { [unowned self] in clearOCRCache() }),
-                    ]
+                    ],
+                    onQuickPreview: { [unowned self] in openImagePreview(entry) }
                 ) { [unowned self] in
-                    copyScreenshot(entry)
+                    openImagePreview(entry)
                 }
             }
         }, onClose: { [unowned self] in
             lastQuery = ""
             host.root("")
         }, showsDetail: true)
+    }
+
+    private func openImagePreview(_ entry: ScreenshotEntry) {
+        let returnQuery = lastQuery
+        let baseTitle = entry.url.deletingPathExtension().lastPathComponent
+        let dims = dimensions(for: entry).map { " · \($0)" } ?? ""
+        let previewMode = ImageLightboxView.mode(
+            name: "screenshot-image-preview",
+            title: "\(baseTitle)\(dims)",
+            url: entry.url,
+            decrypt: nil,
+            onCopy: { [unowned self] in copyScreenshot(entry) },
+            onClose: { [unowned self] in host.show(historyMode, returnQuery) }
+        )
+        host.show(previewMode, "")
     }
 
     private static let dateFormat: DateFormatter = {

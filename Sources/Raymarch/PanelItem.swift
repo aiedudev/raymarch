@@ -92,6 +92,8 @@ struct PanelItem {
     /// Expand / collapse callbacks triggered by `→` / `Ctrl+L` and `←` / `Ctrl+H` on grouped rows.
     var onExpand: (() -> Void)? = nil
     var onCollapse: (() -> Void)? = nil
+    /// Larger preview callback triggered by `Ctrl+Enter` (e.g. zoomable image preview in `clipboard:history`).
+    var onQuickPreview: (() -> Void)? = nil
     let action: () -> Void
 }
 

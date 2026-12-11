@@ -109,16 +109,16 @@ import Testing
         #expect(ProcessLists.toolSymbol(for: "zsh") == "terminal")
     }
 
-    @Test func resolvesSymlinkedBundlesSoRexServerGroupsSeparatelyFromRexClient() {
+    @Test func resolvesVersionedBundlesSoRexServerGroupsSeparatelyFromRexClient() {
         let output = """
               844   2.0  15000 Mon Dec  7 19:00:46 2026     /Users/me/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex
              1047   1.0  10000 Mon Dec  7 19:00:47 2026     /Users/me/Library/Application Support/com.superlogical.rex/RexServer/Versions/2338/Rex Server.app/Contents/MacOS/rex
               952   8.0  80000 Mon Dec  7 19:00:48 2026     /Users/me/Applications/Rex.app/Contents/MacOS/Rex
+              579   0.3  43000 Mon Dec  7 19:00:49 2026     /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN
             """
-        let rows = ProcessLists.processes(output)
-        let groups = ProcessLists.grouped(rows, by: .cpu) { path in
-            path.replacingOccurrences(of: "/Versions/Current/", with: "/Versions/2338/")
-        }
+        let rows = ProcessLists.processes(output).filter { !ProcessLists.isProtectedSystemProcess($0) }
+        // No custom symlink resolver needed: `.app` bundles group by bundle name (`Rex Server.app` vs `Rex.app`)
+        let groups = ProcessLists.grouped(rows, by: .cpu)
         #expect(groups.map(\.name) == ["Rex", "Rex Server"])
         #expect(groups[0].processes.map(\.pid) == [952])
         #expect(groups[1].processes.map(\.pid) == [844, 1047])
