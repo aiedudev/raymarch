@@ -179,9 +179,9 @@ final class ImageLightboxView: NSView {
 
     private static let headerH: CGFloat = 34
     private static let footerH: CGFloat = 30
-    private static let minZoom: CGFloat = 0.1
+    private static let minZoom: CGFloat = 0.10
     private static let maxZoom: CGFloat = 8.0
-    private static let zoomStep: CGFloat = 1.25
+    private static let zoomStep: CGFloat = 0.10
 
     init(
         title: String,
@@ -310,22 +310,34 @@ final class ImageLightboxView: NSView {
         return NSSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
     }
 
-    private func screenFitScale(for actual: NSSize) -> CGFloat {
+    /// Largest scale that still keeps the entire image inside the max floating window bounds (92% of screen).
+    private func maxFitScale(for actual: NSSize) -> CGFloat {
         let screen = screenSize()
         let chromeH = Self.headerH + Self.footerH + 2
         let pad = theme.padding * 2
-        let availW = max(200, screen.width * 0.88 - pad)
-        let availH = max(140, screen.height * 0.88 - chromeH - pad)
+        let availW = max(200, (screen.width * 0.92).rounded(.down) - pad)
+        let availH = max(140, (screen.height * 0.92).rounded(.down) - chromeH - pad)
         guard actual.width > 0, actual.height > 0 else { return 1.0 }
-        return min(1.0, min(availW / actual.width, availH / actual.height))
+        return min(Self.maxZoom, max(Self.minZoom, min(availW / actual.width, availH / actual.height)))
+    }
+
+    private func screenFitScale(for actual: NSSize) -> CGFloat {
+        min(1.0, maxFitScale(for: actual))
+    }
+
+    private func effectiveScale(for actual: NSSize) -> CGFloat {
+        let ceiling = maxFitScale(for: actual)
+        let raw = zoomScale ?? screenFitScale(for: actual)
+        return min(ceiling, max(Self.minZoom, raw))
     }
 
     private func applyZoomAndResizeWindow() {
         guard let image = loadedImage else { return }
         let actual = actualPointSize(for: image)
-        let scale = zoomScale ?? screenFitScale(for: actual)
-        let imgW = max(1, (actual.width * scale).rounded())
-        let imgH = max(1, (actual.height * scale).rounded())
+        let scale = effectiveScale(for: actual)
+        if zoomScale != nil { zoomScale = scale }
+        let imgW = max(1, (actual.width * scale).rounded(.down))
+        let imgH = max(1, (actual.height * scale).rounded(.down))
         let chromeH = Self.headerH + Self.footerH + 2
         let pad = theme.padding * 2
         let desired = NSSize(width: imgW + pad, height: imgH + chromeH + pad)
@@ -341,38 +353,47 @@ final class ImageLightboxView: NSView {
             return
         }
         let actual = actualPointSize(for: image)
-        let scale = zoomScale ?? screenFitScale(for: actual)
-        let imgW = max(1, (actual.width * scale).rounded())
-        let imgH = max(1, (actual.height * scale).rounded())
-        let docW = max(viewport.width, imgW + theme.padding * 2)
-        let docH = max(viewport.height, imgH + theme.padding * 2)
+        let scale = effectiveScale(for: actual)
+        // Always clamp drawn image inside the current viewport so it never clips out of bounds.
+        let pad = theme.padding * 2
+        let maxW = max(1, viewport.width - pad)
+        let maxH = max(1, viewport.height - pad)
+        let fitted = min(scale, min(maxW / max(1, actual.width), maxH / max(1, actual.height)))
+        let imgW = max(1, (actual.width * fitted).rounded(.down))
+        let imgH = max(1, (actual.height * fitted).rounded(.down))
 
-        documentContainer.frame = NSRect(x: 0, y: 0, width: docW, height: docH)
+        documentContainer.frame = NSRect(origin: .zero, size: viewport)
         imageView.frame = NSRect(
-            x: ((docW - imgW) / 2).rounded(),
-            y: ((docH - imgH) / 2).rounded(),
+            x: ((viewport.width - imgW) / 2).rounded(),
+            y: ((viewport.height - imgH) / 2).rounded(),
             width: imgW,
             height: imgH
         )
 
-        if let zoomScale {
-            zoomLabel.stringValue = "\(Int((zoomScale * 100).rounded()))%"
+        let pct = Int((fitted * 100).rounded())
+        if zoomScale != nil {
+            zoomLabel.stringValue = "\(pct)%"
         } else {
-            let pct = Int((scale * 100).rounded())
             zoomLabel.stringValue = "Fit (\(pct)%)"
         }
     }
 
-    private func zoom(by factor: CGFloat) {
+    private func zoom(delta: CGFloat) {
         guard let image = loadedImage else { return }
         let actual = actualPointSize(for: image)
-        let current = zoomScale ?? screenFitScale(for: actual)
-        zoomScale = min(Self.maxZoom, max(Self.minZoom, current * factor))
+        let ceiling = maxFitScale(for: actual)
+        let current = effectiveScale(for: actual)
+        // Snap to clean 10% increments (clamped so the image never overflows the window bounds).
+        let stepped = ((current / Self.zoomStep).rounded() * Self.zoomStep) + delta
+        let next = min(ceiling, max(Self.minZoom, stepped))
+        zoomScale = next
         applyZoomAndResizeWindow()
     }
 
     private func resetActualSize() {
-        zoomScale = 1.0
+        guard let image = loadedImage else { return }
+        let actual = actualPointSize(for: image)
+        zoomScale = min(1.0, maxFitScale(for: actual))
         applyZoomAndResizeWindow()
     }
 
@@ -425,14 +446,14 @@ final class ImageLightboxView: NSView {
             onCopy()
             return true
         }
-        // + / = (plain, Shift, Cmd, or numpad +) zooms in
+        // + / = (plain, Shift, Cmd, or numpad +) zooms in by 10%
         if chars == "+" || chars == "=" || code == 24 || code == 69 {
-            zoom(by: Self.zoomStep)
+            zoom(delta: Self.zoomStep)
             return true
         }
-        // - / _ (plain, Cmd, or numpad -) zooms out
+        // - / _ (plain, Cmd, or numpad -) zooms out by 10%
         if chars == "-" || chars == "_" || code == 27 || code == 78 {
-            zoom(by: 1.0 / Self.zoomStep)
+            zoom(delta: -Self.zoomStep)
             return true
         }
         // 0 (plain, Cmd, or numpad 0) resets to 100% actual size
