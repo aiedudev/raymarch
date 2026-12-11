@@ -89,6 +89,9 @@ struct PanelItem {
     var forceKill: (() -> Void)? = nil
     /// Extra mode-specific entries appended to the Actions menu (⌘K).
     var extraActions: [(title: String, keys: [String], run: () -> Void)] = []
+    /// Expand / collapse callbacks triggered by `→` / `Ctrl+L` and `←` / `Ctrl+H` on grouped rows.
+    var onExpand: (() -> Void)? = nil
+    var onCollapse: (() -> Void)? = nil
     let action: () -> Void
 }
 

@@ -64,4 +64,26 @@ import Testing
         #expect(ProcessLists.sorted(rows, by: .memory).map(\.pid) == [10, 42, 31])
         #expect(ProcessLists.sorted(rows, by: .cpu).map(\.pid) == [31, 42, 10])
     }
+
+    @Test func groupsAppHelpersAndExecutableInstancesByOrder() {
+        let output = """
+               42  10.0  10000 Wed Dec  9 18:43:00 2026     /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+               43  25.0  50000 Wed Dec  9 18:43:01 2026     /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+               10   5.0  20000 Wed Dec  9 18:43:02 2026     /bin/zsh
+               11  15.0  30000 Wed Dec  9 18:43:03 2026     /bin/zsh
+               99  40.0   5000 Wed Dec  9 18:43:04 2026     /Applications/Zed.app/Contents/MacOS/zed
+            """
+        let rows = ProcessLists.processes(output)
+        let byCPU = ProcessLists.grouped(rows, by: .cpu)
+        #expect(byCPU.map(\.name) == ["Zed", "Google Chrome", "zsh"])
+        #expect(byCPU[1].processes.map(\.pid) == [43, 42])
+        #expect(byCPU[1].totalCPU == 35.0)
+        #expect(byCPU[1].totalResidentKiB == 60000)
+
+        let byMem = ProcessLists.grouped(rows, by: .memory)
+        #expect(byMem.map(\.name) == ["Google Chrome", "zsh", "Zed"])
+        #expect(byMem[1].processes.map(\.pid) == [11, 10])
+        #expect(byMem[0].matches("renderer") == true)
+        #expect(byMem[0].matches("43") == true)
+    }
 }

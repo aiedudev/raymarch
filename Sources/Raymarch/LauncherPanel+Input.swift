@@ -71,6 +71,7 @@ extension LauncherPanel {
         else if k.scrollUp.contains(combo) { if !scrollTerminalPage(1) { scrollThird(-1) } }
         else if k.scrollDown.contains(combo) { if !scrollTerminalPage(-1) { scrollThird(1) } }
         else if handleGridKey(combo) {}
+        else if handleExpandCollapseKey(combo) {}
         else if k.next.contains(combo) { move(1) }
         else if k.previous.contains(combo) { move(-1) }
         else if k.disableCommand.contains(combo), selected < results.count, results[selected].disable != nil { disableSelected() }
@@ -99,6 +100,37 @@ extension LauncherPanel {
         KeyCombo.keyCodes["left"]!: .left, KeyCombo.keyCodes["right"]!: .right,
         KeyCombo.keyCodes["up"]!: .up, KeyCombo.keyCodes["down"]!: .down,
     ]
+
+    private func handleExpandCollapseKey(_ combo: KeyCombo) -> Bool {
+        guard selected < results.count else { return false }
+        let item = results[selected]
+        let isRightArrow = combo.modifiers.isEmpty && combo.keyCode == KeyCombo.keyCodes["right"]
+        let isCtrlL = combo.modifiers == .control && combo.keyCode == KeyCombo.keyCodes["l"]
+        let isLeftArrow = combo.modifiers.isEmpty && combo.keyCode == KeyCombo.keyCodes["left"]
+        let isCtrlH = combo.modifiers == .control && combo.keyCode == KeyCombo.keyCodes["h"]
+
+        if (isCtrlL || (isRightArrow && isCursorAtEndOfQuery())), let expand = item.onExpand {
+            expand()
+            return true
+        }
+        if (isCtrlH || (isLeftArrow && isCursorAtStartOfQuery())), let collapse = item.onCollapse {
+            collapse()
+            return true
+        }
+        return false
+    }
+
+    private func isCursorAtEndOfQuery() -> Bool {
+        guard !query.isEmpty, let editor = input.currentEditor() else { return true }
+        let range = editor.selectedRange
+        return range.length == 0 && range.location >= query.utf16.count
+    }
+
+    private func isCursorAtStartOfQuery() -> Bool {
+        guard !query.isEmpty, let editor = input.currentEditor() else { return true }
+        let range = editor.selectedRange
+        return range.length == 0 && range.location == 0
+    }
 
     private func handleGridKey(_ combo: KeyCombo) -> Bool {
         guard combo.modifiers.isEmpty, let grid = gridLayout else { return false }

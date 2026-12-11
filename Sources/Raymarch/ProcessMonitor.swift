@@ -46,6 +46,7 @@ final class ProcessMonitor {
         var snapshot: Result<Snapshot, Error>?
         var watch: Task<Void, Never>?
         var sortOrder: ProcessLists.SortOrder = .cpu
+        var expandedGroups: Set<String> = []
 
         init(_ list: List) { self.list = list }
     }
@@ -122,39 +123,88 @@ final class ProcessMonitor {
         switch list {
         case .kill:
             let myPID = ProcessInfo.processInfo.processIdentifier
-            let ordered = ProcessLists.sorted(snapshot.processes, by: listing.sortOrder)
-                .filter { $0.pid != myPID }
-            let shown = ordered.filter { $0.matches(typed) }
-            guard !shown.isEmpty else { break }
-            let ids = shown.map { "\($0.pid) \($0.identity)" }
-            return PanelResults(count: shown.count, selectionIDs: ids) { [unowned self] i in
-                let process = shown[i]
-                let cpu = String(format: "%.1f%%", process.cpu)
-                let bytes = process.residentKiB.multipliedReportingOverflow(by: 1024)
-                let memory = ByteCountFormatter.string(fromByteCount: bytes.overflow ? Int64.max : bytes.partialValue,
-                                                       countStyle: .memory)
-                let sortLabel = listing.sortOrder == .cpu ? "Sort by Memory" : "Sort by CPU"
-                let allMatching = snapshot.processes.filter { candidate in
-                    if let app = process.appPath { return candidate.appPath == app }
-                    return candidate.path == process.path
+            let eligible = snapshot.processes.filter { $0.pid != myPID }
+            let groups = ProcessLists.grouped(eligible, by: listing.sortOrder).filter { $0.matches(typed) }
+            guard !groups.isEmpty else { break }
+
+            let sortLabel = listing.sortOrder == .cpu ? "Sort by Memory" : "Sort by CPU"
+            var entries: [(id: String, item: PanelItem)] = []
+            entries.reserveCapacity(groups.count)
+
+            func formatMemory(_ kiB: Int64) -> String {
+                let bytes = kiB.multipliedReportingOverflow(by: 1024)
+                return ByteCountFormatter.string(
+                    fromByteCount: bytes.overflow ? Int64.max : bytes.partialValue,
+                    countStyle: .memory
+                )
+            }
+
+            for group in groups {
+                if group.processes.count == 1, let process = group.processes.first {
+                    let cpu = String(format: "%.1f%%", process.cpu)
+                    let memory = formatMemory(process.residentKiB)
+                    let extra: [(title: String, keys: [String], run: () -> Void)] = [
+                        (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
+                            instantKill([process], signal: .terminate, listing: listing)
+                        }),
+                        (title: "Copy Process Name", keys: [], run: { [unowned self] in
+                            Self.copyToPasteboard(process.name)
+                            dismiss()
+                        }),
+                        (title: "Copy Full Path", keys: [], run: { [unowned self] in
+                            Self.copyToPasteboard(process.path)
+                            dismiss()
+                        }),
+                        (title: sortLabel, keys: [], run: { [unowned self] in
+                            listing.sortOrder = listing.sortOrder == .cpu ? .memory : .cpu
+                            host.refresh(list.command)
+                        }),
+                    ]
+                    let item = PanelItem(
+                        title: process.name,
+                        iconPath: process.appPath,
+                        symbol: process.appPath == nil ? "terminal" : nil,
+                        kind: ItemKind(label: "\(cpu) · \(memory) · PID \(process.pid)", standalone: true),
+                        keepsOpen: false,
+                        copy: (title: "Copy PID", run: { Self.copyToPasteboard(String(process.pid)) }),
+                        launchTitle: "Kill Process",
+                        extraActions: extra
+                    ) { [unowned self] in
+                        instantKill([process], signal: .kill, listing: listing)
+                    }
+                    entries.append(("proc:\(process.pid) \(process.identity)", item))
+                    continue
                 }
-                var extra: [(title: String, keys: [String], run: () -> Void)] = [
-                    (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
-                        instantKill([process], signal: .terminate, listing: listing)
+
+                // Multi-process app / executable bundle (btop-style collapsible group)
+                let autoExpand = !typed.isEmpty && !group.name.localizedCaseInsensitiveContains(typed)
+                let isExpanded = listing.expandedGroups.contains(group.key) || autoExpand
+                let glyph = isExpanded ? "▾" : "▸"
+                let cpu = String(format: "%.1f%%", group.totalCPU)
+                let memory = formatMemory(group.totalResidentKiB)
+                let groupKey = group.key
+                let groupPath = group.appPath ?? group.processes.first?.path ?? group.key
+
+                let toggleExpand: () -> Void = { [unowned self] in
+                    if listing.expandedGroups.contains(groupKey) {
+                        listing.expandedGroups.remove(groupKey)
+                    } else {
+                        listing.expandedGroups.insert(groupKey)
+                    }
+                    host.refresh(list.command)
+                }
+
+                let groupExtra: [(title: String, keys: [String], run: () -> Void)] = [
+                    (title: isExpanded ? "Collapse \(group.name)" : "Expand \(group.name)", keys: [], run: toggleExpand),
+                    (title: "Terminate All \(group.name) (\(group.processes.count))", keys: [], run: { [unowned self] in
+                        instantKill(group.processes, signal: .terminate, listing: listing)
                     }),
-                ]
-                if allMatching.count > 1 {
-                    extra.append((title: "Kill All \(process.name) (\(allMatching.count))", keys: [], run: { [unowned self] in
-                        instantKill(allMatching, signal: .kill, listing: listing)
-                    }))
-                }
-                extra += [
-                    (title: "Copy Process Name", keys: [], run: { [unowned self] in
-                        Self.copyToPasteboard(process.name)
+                    (title: "Copy App Name", keys: [], run: { [unowned self] in
+                        Self.copyToPasteboard(group.name)
                         dismiss()
                     }),
                     (title: "Copy Full Path", keys: [], run: { [unowned self] in
-                        Self.copyToPasteboard(process.path)
+                        Self.copyToPasteboard(groupPath)
                         dismiss()
                     }),
                     (title: sortLabel, keys: [], run: { [unowned self] in
@@ -162,18 +212,84 @@ final class ProcessMonitor {
                         host.refresh(list.command)
                     }),
                 ]
-                return PanelItem(
-                    title: process.name,
-                    iconPath: process.appPath,
-                    symbol: process.appPath == nil ? "terminal" : nil,
-                    kind: ItemKind(label: "\(cpu) · \(memory) · PID \(process.pid)", standalone: true),
+
+                let header = PanelItem(
+                    title: "\(glyph) \(group.name) (\(group.processes.count))",
+                    iconPath: group.appPath,
+                    symbol: group.appPath == nil ? "terminal" : nil,
+                    kind: ItemKind(label: "\(cpu) · \(memory) · \(group.processes.count) procs", standalone: true),
                     keepsOpen: false,
-                    copy: (title: "Copy PID", run: { Self.copyToPasteboard(String(process.pid)) }),
-                    launchTitle: "Kill Process",
-                    extraActions: extra
+                    copy: (title: "Copy PIDs", run: {
+                        Self.copyToPasteboard(group.processes.map { String($0.pid) }.joined(separator: " "))
+                    }),
+                    launchTitle: "Kill All (\(group.processes.count))",
+                    extraActions: groupExtra,
+                    onExpand: isExpanded ? nil : { [unowned self] in
+                        listing.expandedGroups.insert(groupKey)
+                        host.refresh(list.command)
+                    },
+                    onCollapse: isExpanded ? { [unowned self] in
+                        listing.expandedGroups.remove(groupKey)
+                        host.refresh(list.command)
+                    } : nil
                 ) { [unowned self] in
-                    instantKill([process], signal: .kill, listing: listing)
+                    instantKill(group.processes, signal: .kill, listing: listing)
                 }
+                entries.append(("group:\(group.key)", header))
+
+                if isExpanded {
+                    let children = autoExpand ? group.processes.filter { $0.matches(typed) } : group.processes
+                    for child in children {
+                        let childCPU = String(format: "%.1f%%", child.cpu)
+                        let childMem = formatMemory(child.residentKiB)
+                        let childExtra: [(title: String, keys: [String], run: () -> Void)] = [
+                            (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
+                                instantKill([child], signal: .terminate, listing: listing)
+                            }),
+                            (title: "Kill All \(group.name) (\(group.processes.count))", keys: [], run: { [unowned self] in
+                                instantKill(group.processes, signal: .kill, listing: listing)
+                            }),
+                            (title: "Collapse \(group.name)", keys: [], run: { [unowned self] in
+                                listing.expandedGroups.remove(groupKey)
+                                host.refresh(list.command)
+                            }),
+                            (title: "Copy Process Name", keys: [], run: { [unowned self] in
+                                Self.copyToPasteboard(child.name)
+                                dismiss()
+                            }),
+                            (title: "Copy Full Path", keys: [], run: { [unowned self] in
+                                Self.copyToPasteboard(child.path)
+                                dismiss()
+                            }),
+                            (title: sortLabel, keys: [], run: { [unowned self] in
+                                listing.sortOrder = listing.sortOrder == .cpu ? .memory : .cpu
+                                host.refresh(list.command)
+                            }),
+                        ]
+                        let childItem = PanelItem(
+                            title: "  \(child.name)",
+                            iconPath: nil,
+                            symbol: "arrow.turn.down.right",
+                            kind: ItemKind(label: "\(childCPU) · \(childMem) · PID \(child.pid)", standalone: true),
+                            keepsOpen: false,
+                            copy: (title: "Copy PID", run: { Self.copyToPasteboard(String(child.pid)) }),
+                            launchTitle: "Kill Process",
+                            extraActions: childExtra,
+                            onCollapse: { [unowned self] in
+                                listing.expandedGroups.remove(groupKey)
+                                host.refresh(list.command)
+                            }
+                        ) { [unowned self] in
+                            instantKill([child], signal: .kill, listing: listing)
+                        }
+                        entries.append(("proc:\(child.pid) \(child.identity)", childItem))
+                    }
+                }
+            }
+
+            let finalEntries = entries
+            return PanelResults(count: finalEntries.count, selectionIDs: finalEntries.map(\.id)) { i in
+                finalEntries[i].item
             }
         case .procs:
             let ordered = ProcessLists.sorted(snapshot.processes, by: listing.sortOrder)

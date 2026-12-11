@@ -27,7 +27,7 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 | `macos:caffeinate_lid` | toggles keeping the MacBook awake with the lid closed via `pmset -a disablesleep` (auto-restored on stop, timer expiry, or quit) |
 | `screenshot:gallery` | browse saved screenshots in `save_path` with thumbnails, live preview, and cached on-device Apple Vision OCR text search; Enter / `⌘C` copies image back to clipboard, `⌘↩` opens in Preview, `⌘K` runs `Copy Text (OCR)`, `Reveal in Finder`, or `Move to Trash` |
 | `ai:pick_agent` | sets the default coding agent (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) for `ai:self_modify` (also selectable per-task) |
-| `macos:kill` | Raycast-style Kill Process: real app icons, instant `SIGKILL` on Enter (dismisses to root so ⌘Space reopens clean), `⌘C` copies PID, `⌘K` for Terminate / Kill All / Copy Name & Path / Sort by CPU or Memory |
+| `macos:kill` | Raycast + `btop`-style Kill Process: bundles app helpers & multi-instance processes with summed CPU/memory (`→` / `Ctrl+L` expands, `←` / `Ctrl+H` collapses), real app icons, instant `SIGKILL` on Enter, `⌘C` copies PID(s), `⌘K` for Terminate / Copy Name & Path / Sort by CPU or Memory |
 | `macos:eject` | interactive disk ejector: select any mounted external drive, SD card, DMG, or network share to eject individually, or choose **Eject All Disks** at the top; shows live progress, `lsof` blocking processes, and `Force Kill All Blockers & Eject` / `Force Eject` |
 
 **Snippets placeholders:** `{date}`, `{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`.

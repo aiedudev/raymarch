@@ -32,6 +32,61 @@ public enum ProcessLists {
         }
     }
 
+    public struct ProcessGroup: Sendable {
+        /// Stable grouping key (`appPath` for `.app` bundles, otherwise executable `path`).
+        public let key: String
+        /// Display name (app bundle name without `.app`, e.g. `"Google Chrome"`, or executable basename).
+        public let name: String
+        public let appPath: String?
+        public let processes: [RunningProcess]
+        public let totalCPU: Double
+        public let totalResidentKiB: Int64
+
+        public func matches(_ query: String) -> Bool {
+            query.isEmpty
+                || name.localizedCaseInsensitiveContains(query)
+                || processes.contains { $0.matches(query) }
+        }
+    }
+
+    /// Bundles processes sharing the same `.app` bundle (or executable path for non-app processes),
+    /// summing CPU and memory and sorting both groups and children by `order`.
+    public static func grouped(_ processes: [RunningProcess], by order: SortOrder) -> [ProcessGroup] {
+        var buckets: [String: [RunningProcess]] = [:]
+        for p in processes {
+            let key = p.appPath ?? p.path
+            buckets[key, default: []].append(p)
+        }
+        let groups: [ProcessGroup] = buckets.map { key, list in
+            let ordered = sorted(list, by: order)
+            let appPath = ordered.first?.appPath
+            let name: String
+            if let appPath {
+                let last = (appPath as NSString).lastPathComponent
+                name = last.hasSuffix(".app") ? String(last.dropLast(4)) : last
+            } else {
+                name = ordered.first?.name ?? (key as NSString).lastPathComponent
+            }
+            let totalCPU = ordered.reduce(0.0) { $0 + $1.cpu }
+            let totalKiB = ordered.reduce(Int64(0)) { acc, p in
+                let (sum, overflow) = acc.addingReportingOverflow(p.residentKiB)
+                return overflow ? Int64.max : sum
+            }
+            return ProcessGroup(key: key, name: name, appPath: appPath, processes: ordered,
+                                totalCPU: totalCPU, totalResidentKiB: totalKiB)
+        }
+        switch order {
+        case .cpu:
+            return groups.sorted { lhs, rhs in
+                lhs.totalCPU == rhs.totalCPU ? lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending : lhs.totalCPU > rhs.totalCPU
+            }
+        case .memory:
+            return groups.sorted { lhs, rhs in
+                lhs.totalResidentKiB == rhs.totalResidentKiB ? lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending : lhs.totalResidentKiB > rhs.totalResidentKiB
+            }
+        }
+    }
+
     public static func sorted(_ processes: [RunningProcess], by order: SortOrder) -> [RunningProcess] {
         switch order {
         case .cpu:
