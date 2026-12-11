@@ -6,7 +6,8 @@ import Vision
 /// Screen captures to the clipboard and optionally to a folder on disk (`save_path`):
 /// `screenshot:screen` (display), `screenshot:area` (drag a region, solid border),
 /// `screenshot:ocr` (drag a region, dashed border, copy recognized text), and
-/// `screenshot:history` (browse saved screenshots with a live preview and copy any back to the clipboard).
+/// `screenshot:history` (browse saved screenshots with a live preview, background OCR search,
+/// and copy any image or its text back to the clipboard).
 @MainActor
 final class ScreenshotExtension: LauncherExtension {
     static let id = "screenshot"
@@ -23,6 +24,11 @@ final class ScreenshotExtension: LauncherExtension {
     private var dimensionsCache: [String: String] = [:]
     private var tiffProvider: ScreenshotTIFFProvider?
 
+    /// Lazily loaded OCR cache for `screenshot:history` text search.
+    private var ocrIndex: ScreenshotOCRIndex?
+    private var ocrTask: Task<Void, Never>?
+    private var lastQuery = ""
+
     init(host: ExtensionHost, accent: @escaping () -> NSColor) {
         self.host = host
         self.accent = accent
@@ -33,11 +39,16 @@ final class ScreenshotExtension: LauncherExtension {
         placeholder = try s.string("placeholder")
     }
 
+    func disable() {
+        ocrTask?.cancel()
+        ocrTask = nil
+    }
+
     var commands: [Command] {
         [Command(id: "screen", title: "screen") { [unowned self] in screen() },
          Command(id: "area", title: "area") { [unowned self] in area() },
          Command(id: "ocr", title: "ocr") { [unowned self] in ocr() },
-         Command(id: "history", title: "history") { [unowned self] in openHistory() }]
+         Command(id: "gallery", title: "gallery") { [unowned self] in openHistory() }]
     }
 
     private static var asked = false
@@ -74,7 +85,7 @@ final class ScreenshotExtension: LauncherExtension {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [self] in
             if let file = prepareSaveFile() {
                 shoot(["-x", file.path]) { [weak self] in
-                    Self.copySavedFileToPasteboard(file, owner: self)
+                    Self.afterSavedCapture(file, owner: self)
                 }
             } else {
                 // -c: to the clipboard; -x: no sound.
@@ -91,7 +102,7 @@ final class ScreenshotExtension: LauncherExtension {
         region(.solid) { [self] rect in
             if let file = prepareSaveFile() {
                 shoot(["-x", "-R", rect, file.path]) { [weak self] in
-                    Self.copySavedFileToPasteboard(file, owner: self)
+                    Self.afterSavedCapture(file, owner: self)
                 }
             } else {
                 shoot(["-c", "-x", "-R", rect]) {}
@@ -104,7 +115,7 @@ final class ScreenshotExtension: LauncherExtension {
         region(.dashed) { [self] rect in
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("raymarch-ocr-\(UUID().uuidString).png")
             shoot(["-x", "-R", rect, file.path]) {
-                let text = Self.recognize(file)
+                let text = Self.recognize(file, maxPixelSize: nil)
                 try? FileManager.default.removeItem(at: file)
                 DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(text) } }
             }
@@ -124,13 +135,15 @@ final class ScreenshotExtension: LauncherExtension {
         }
     }
 
-    /// Reads the saved screenshot off-main and puts its raw PNG (+ lazy TIFF) onto the general pasteboard,
-    /// without a `.fileURL` type so `ClipboardMonitor` records it as an image in `clipboard:history`.
-    nonisolated private static func copySavedFileToPasteboard(_ file: URL, owner: ScreenshotExtension?) {
+    /// Reads the saved screenshot off-main, puts its raw PNG (+ lazy TIFF) onto the general pasteboard
+    /// (without `.fileURL` so `ClipboardMonitor` records it in `clipboard:history`), and indexes its OCR text
+    /// in the background so it is immediately searchable in `screenshot:history`.
+    nonisolated private static func afterSavedCapture(_ file: URL, owner: ScreenshotExtension?) {
         guard let png = try? Data(contentsOf: file), !png.isEmpty else { return }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 owner?.writeImageToPasteboard(png)
+                owner?.indexSingleCapture(file)
             }
         }
     }
@@ -169,23 +182,132 @@ final class ScreenshotExtension: LauncherExtension {
         }
     }
 
+    /// Copies the recognized OCR text of a screenshot, running Vision on demand if not cached yet.
+    private func copyScreenshotText(_ entry: ScreenshotEntry) {
+        let index = ensureOCRIndex()
+        if let cached = index.text(for: entry) {
+            finish(cached)
+            return
+        }
+        let url = entry.url
+        Task.detached(priority: .userInitiated) {
+            let text = Self.recognize(url, maxPixelSize: 2048) ?? ""
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                var idx = self.ensureOCRIndex()
+                idx.set(text, for: entry)
+                self.ocrIndex = idx
+                self.saveOCRIndexInBackground(idx)
+                self.finish(text)
+            }
+        }
+    }
+
+    // MARK: - Background OCR Indexing
+
+    private func ensureOCRIndex() -> ScreenshotOCRIndex {
+        if let ocrIndex { return ocrIndex }
+        let loaded = ScreenshotOCRIndex.load()
+        ocrIndex = loaded
+        return loaded
+    }
+
+    private func saveOCRIndexInBackground(_ snapshot: ScreenshotOCRIndex) {
+        Task.detached(priority: .utility) {
+            snapshot.save()
+        }
+    }
+
+    /// Indexes one freshly captured screenshot on a low-priority background task.
+    private func indexSingleCapture(_ file: URL) {
+        let keys: Set<URLResourceKey> = [.creationDateKey, .contentModificationDateKey, .fileSizeKey]
+        guard let values = try? file.resourceValues(forKeys: keys) else { return }
+        let date = values.contentModificationDate ?? values.creationDate ?? Date()
+        let bytes = Int64(values.fileSize ?? 0)
+        let entry = ScreenshotEntry(url: file, name: file.lastPathComponent, date: date, bytes: bytes)
+        Task.detached(priority: .utility) {
+            let text = Self.recognize(file, maxPixelSize: 2048) ?? ""
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                var idx = self.ensureOCRIndex()
+                idx.set(text, for: entry)
+                self.ocrIndex = idx
+                self.saveOCRIndexInBackground(idx)
+            }
+        }
+    }
+
+    /// Lazily backfills OCR for unindexed screenshots newest-first using 1 serial `.utility` worker.
+    private func startOCRBackfillIfNeeded() {
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let idx = ensureOCRIndex()
+        let pending = entries.filter { idx.needsIndexing($0) }
+        guard !pending.isEmpty else { return }
+        ocrTask?.cancel()
+        ocrTask = Task.detached(priority: .utility) { [weak self] in
+            var sinceSave = 0
+            var lastRefresh = Date.distantPast
+            for entry in pending {
+                if Task.isCancelled { break }
+                let text = Self.recognize(entry.url, maxPixelSize: 2048) ?? ""
+                if Task.isCancelled { break }
+                sinceSave += 1
+                let shouldFlush = sinceSave >= 15
+                if shouldFlush { sinceSave = 0 }
+                let now = Date()
+                let allowRefresh = now.timeIntervalSince(lastRefresh) >= 0.4
+                let didRefresh = await MainActor.run { [weak self] () -> Bool in
+                    guard let self else { return false }
+                    var cur = self.ensureOCRIndex()
+                    cur.set(text, for: entry)
+                    self.ocrIndex = cur
+                    if shouldFlush {
+                        self.saveOCRIndexInBackground(cur)
+                    }
+                    if allowRefresh && !self.lastQuery.isEmpty {
+                        self.host.refresh("screenshots")
+                        return true
+                    }
+                    return false
+                }
+                if didRefresh { lastRefresh = now }
+            }
+            if !Task.isCancelled {
+                await MainActor.run { [weak self] in
+                    guard let self, let cur = self.ocrIndex else { return }
+                    self.saveOCRIndexInBackground(cur)
+                    if !self.lastQuery.isEmpty {
+                        self.host.refresh("screenshots")
+                    }
+                    self.ocrTask = nil
+                }
+            }
+        }
+    }
+
     // MARK: - History / Viewer
 
     private func openHistory() {
         reloadEntries()
+        startOCRBackfillIfNeeded()
         host.present(historyMode, "")
     }
 
     private func reloadEntries() {
         entries = Screenshots.list(in: savePath)
-        // Drop cached thumbnails for files that no longer exist on disk.
         let valid = Set(entries.map(\.url.path))
         thumbs = thumbs.filter { valid.contains($0.key) }
         dimensionsCache = dimensionsCache.filter { valid.contains($0.key) }
+        var idx = ensureOCRIndex()
+        if idx.prune(keeping: valid) {
+            ocrIndex = idx
+            saveOCRIndexInBackground(idx)
+        }
     }
 
     private var historyMode: PanelMode {
         PanelMode(name: "screenshots", placeholder: placeholder, search: { [unowned self] q in
+            lastQuery = q.trimmingCharacters(in: .whitespacesAndNewlines)
             if savePath.isEmpty {
                 return PanelResults([PanelItem(
                     title: "Set extensions.screenshot.save_path to save & browse screenshots",
@@ -194,7 +316,7 @@ final class ScreenshotExtension: LauncherExtension {
                     keepsOpen: true
                 ) {}])
             }
-            let found = Screenshots.search(entries, query: q)
+            let found = Screenshots.search(entries, query: q, ocrIndex: ocrIndex)
             if found.isEmpty {
                 let msg = entries.isEmpty
                     ? "No screenshots in \(FileSearch.folder(of: savePath + "/x", home: NSHomeDirectory()))"
@@ -202,6 +324,7 @@ final class ScreenshotExtension: LauncherExtension {
                 return PanelResults([PanelItem(title: msg, iconPath: nil, symbol: "photo", keepsOpen: true) {}])
             }
             let points = (host.iconPoints)()
+            let activeQuery = lastQuery
             return PanelResults(count: found.count) { [unowned self] i in
                 let entry = found[i]
                 let thumb = thumbnail(for: entry, points: points)
@@ -211,11 +334,12 @@ final class ScreenshotExtension: LauncherExtension {
                     iconPath: nil,
                     symbol: thumb != nil ? nil : "photo",
                     image: thumb,
-                    detail: { [unowned self] in detail(for: entry) },
+                    detail: { [unowned self] in detail(for: entry, query: activeQuery) },
                     openInApp: ("Open in Preview", { NSWorkspace.shared.open(entry.url) }),
                     copy: ("Copy", { [unowned self] in copyScreenshot(entry) }),
                     launchTitle: "Copy",
                     extraActions: [
+                        ("Copy Text (OCR)", [], { [unowned self] in copyScreenshotText(entry) }),
                         ("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) }),
                         ("Move to Trash", [], { [unowned self] in
                             try? FileManager.default.trashItem(at: entry.url, resultingItemURL: nil)
@@ -228,6 +352,7 @@ final class ScreenshotExtension: LauncherExtension {
                 }
             }
         }, onClose: { [unowned self] in
+            lastQuery = ""
             host.root("")
         }, showsDetail: true)
     }
@@ -240,7 +365,7 @@ final class ScreenshotExtension: LauncherExtension {
         return f
     }()
 
-    private func detail(for entry: ScreenshotEntry) -> PanelDetail {
+    private func detail(for entry: ScreenshotEntry, query: String) -> PanelDetail {
         var info: [(String, String, String?)] = []
         if let dims = dimensions(for: entry) {
             info.append(("Dimensions", dims, nil))
@@ -248,8 +373,12 @@ final class ScreenshotExtension: LauncherExtension {
         info.append(("Size", Screenshots.formatBytes(entry.bytes), nil))
         info.append(("Taken", Self.dateFormat.string(from: entry.date), nil))
         info.append(("File", entry.name, nil))
+        if let text = ocrIndex?.text(for: entry),
+           let snippet = Screenshots.snippet(in: text, matching: query, maxLength: 60) {
+            info.append(("Text", snippet, nil))
+        }
         return PanelDetail(
-            id: entry.url.path + "\u{1}" + entry.date.description,
+            id: entry.url.path + "\u{1}" + entry.date.description + "\u{1}" + query,
             preview: .image(entry.url, decrypt: nil),
             information: info
         )
@@ -334,17 +463,31 @@ final class ScreenshotExtension: LauncherExtension {
     }
 
     /// The recognized lines in reading order; nil when there is no image (the capture was cancelled).
-    nonisolated private static func recognize(_ file: URL) -> String? {
-        guard let image = NSImage(contentsOf: file)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.automaticallyDetectsLanguage = true
-        do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch {
-            NSLog("raymarch: text recognition failed: \(error)")
-            return ""
+    /// When `maxPixelSize` is set, decodes a downscaled thumbnail directly via ImageIO to reduce RAM and time.
+    nonisolated private static func recognize(_ file: URL, maxPixelSize: Int?) -> String? {
+        autoreleasepool {
+            let cgImage: CGImage?
+            if let maxPx = maxPixelSize, let src = CGImageSourceCreateWithURL(file as CFURL, nil) {
+                let opts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPx,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                ]
+                cgImage = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+            } else {
+                cgImage = NSImage(contentsOf: file)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            }
+            guard let cgImage else { return nil }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            request.automaticallyDetectsLanguage = true
+            do { try VNImageRequestHandler(cgImage: cgImage).perform([request]) } catch {
+                NSLog("raymarch: text recognition failed: \(error)")
+                return ""
+            }
+            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
         }
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 }
 

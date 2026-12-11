@@ -239,7 +239,7 @@ extension Config {
     "screenshot:screen" = "display"
     "screenshot:area" = "rectangle.dashed"
     "screenshot:ocr" = "text.viewfinder"
-    "screenshot:history" = "photo.on.rectangle.angled"
+    "screenshot:gallery" = "photo.on.rectangle.angled"
     "keepassxc:search" = "key"
     "passwords:search" = "lock.shield"
     "passwords:username" = "person.text.rectangle"
@@ -449,7 +449,7 @@ extension Config {
 
     # Screenshots to the clipboard (and optionally to save_path): screenshot:screen (display),
     # screenshot:area (drag a region), screenshot:ocr (drag a region, copy its text), and
-    # screenshot:history (browse saved screenshots with preview and copy any back to the clipboard).
+    # screenshot:gallery (browse saved screenshots with preview, background OCR search, and copy back).
     # Needs Screen Recording permission; a grant that macOS shows as on but that does not apply is
     # removed and asked for again.
     [extensions.screenshot]

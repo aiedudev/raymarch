@@ -15,6 +15,98 @@ public struct ScreenshotEntry: Equatable, Sendable {
     }
 }
 
+/// On-disk cache of Vision OCR text for saved screenshots, keyed by file path and validated
+/// against `(mtime, bytes)` so unchanged screenshots (including empty-text photos) are only OCRed once.
+public struct ScreenshotOCRIndex: Sendable {
+    public struct Record: Codable, Equatable, Sendable {
+        public let mtime: TimeInterval
+        public let bytes: Int64
+        public let text: String
+
+        public init(mtime: TimeInterval, bytes: Int64, text: String) {
+            self.mtime = mtime
+            self.bytes = bytes
+            self.text = text
+        }
+    }
+
+    public private(set) var records: [String: Record]
+    private var lowercased: [String: String]
+
+    public init(records: [String: Record] = [:]) {
+        self.records = records
+        var lower: [String: String] = [:]
+        lower.reserveCapacity(records.count)
+        for (k, v) in records {
+            lower[k] = v.text.lowercased()
+        }
+        self.lowercased = lower
+    }
+
+    public static var defaultURL: URL {
+        let base = ProcessInfo.processInfo.environment["XDG_DATA_HOME"]
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share", isDirectory: true)
+        return base.appendingPathComponent("raymarch/screenshot-ocr.json")
+    }
+
+    public static func load(from url: URL = defaultURL) -> ScreenshotOCRIndex {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: Record].self, from: data) else {
+            return ScreenshotOCRIndex()
+        }
+        return ScreenshotOCRIndex(records: decoded)
+    }
+
+    public func save(to url: URL = defaultURL) {
+        do {
+            let dir = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(records)
+            try data.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            NSLog("raymarch: could not save screenshot OCR index: \(error)")
+        }
+    }
+
+    public func isValid(_ record: Record, for entry: ScreenshotEntry) -> Bool {
+        record.bytes == entry.bytes && abs(record.mtime - entry.date.timeIntervalSince1970) <= 1.0
+    }
+
+    public func needsIndexing(_ entry: ScreenshotEntry) -> Bool {
+        guard let rec = records[entry.url.path] else { return true }
+        return !isValid(rec, for: entry)
+    }
+
+    public func text(for entry: ScreenshotEntry) -> String? {
+        guard let rec = records[entry.url.path], isValid(rec, for: entry) else { return nil }
+        return rec.text
+    }
+
+    public func lowercasedText(for entry: ScreenshotEntry) -> String? {
+        guard let rec = records[entry.url.path], isValid(rec, for: entry) else { return nil }
+        return lowercased[entry.url.path] ?? rec.text.lowercased()
+    }
+
+    public mutating func set(_ text: String, for entry: ScreenshotEntry) {
+        let key = entry.url.path
+        records[key] = Record(mtime: entry.date.timeIntervalSince1970, bytes: entry.bytes, text: text)
+        lowercased[key] = text.lowercased()
+    }
+
+    @discardableResult
+    public mutating func prune(keeping paths: Set<String>) -> Bool {
+        let before = records.count
+        records = records.filter { paths.contains($0.key) }
+        if records.count != before {
+            lowercased = lowercased.filter { paths.contains($0.key) }
+            return true
+        }
+        return false
+    }
+}
+
 /// Naming, listing, and searching saved screenshots in `extensions.screenshot.save_path`.
 public enum Screenshots {
     public static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "tiff", "tif", "gif"]
@@ -71,14 +163,45 @@ public enum Screenshots {
         return entries
     }
 
-    /// Filters entries by matching every whitespace-separated token in `query` against the filename.
-    public static func search(_ entries: [ScreenshotEntry], query: String) -> [ScreenshotEntry] {
+    /// Filters entries by matching every whitespace-separated token in `query` against either
+    /// the filename or the cached OCR text (when `ocrIndex` is provided).
+    public static func search(_ entries: [ScreenshotEntry], query: String, ocrIndex: ScreenshotOCRIndex? = nil) -> [ScreenshotEntry] {
         let tokens = query.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
         guard !tokens.isEmpty else { return entries }
         return entries.filter { entry in
-            let haystack = entry.name.lowercased()
-            return tokens.allSatisfy { haystack.contains($0) }
+            let nameLower = entry.name.lowercased()
+            let ocrLower = ocrIndex?.lowercasedText(for: entry)
+            return tokens.allSatisfy { token in
+                nameLower.contains(token) || (ocrLower?.contains(token) == true)
+            }
         }
+    }
+
+    /// Returns a compact single-line excerpt of `text` centered around the first matching token in `query`
+    /// (or the start of `text` when `query` is empty or unmatched).
+    public static func snippet(in text: String, matching query: String = "", maxLength: Int = 80) -> String? {
+        let collapsed = text
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        guard !collapsed.isEmpty, maxLength > 0 else { return nil }
+        if collapsed.count <= maxLength { return collapsed }
+
+        let tokens = query.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
+        let lower = collapsed.lowercased()
+        if let firstToken = tokens.first(where: { lower.contains($0) }),
+           let matchRange = lower.range(of: firstToken) {
+            let matchOffset = lower.distance(from: lower.startIndex, to: matchRange.lowerBound)
+            let startOffset = max(0, matchOffset - maxLength / 4)
+            let startIdx = collapsed.index(collapsed.startIndex, offsetBy: startOffset)
+            let remaining = collapsed[startIdx...]
+            let prefix = startOffset > 0 ? "…" : ""
+            let budget = max(1, maxLength - prefix.count - 1)
+            if remaining.count <= budget {
+                return prefix + remaining
+            }
+            return prefix + remaining.prefix(budget) + "…"
+        }
+        return String(collapsed.prefix(max(1, maxLength - 1))) + "…"
     }
 
     /// Human-readable file size, e.g. `"412 KB"`, `"1.4 MB"`.

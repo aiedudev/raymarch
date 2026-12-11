@@ -84,7 +84,7 @@ public enum CommandDescriptions {
         "screenshot:screen": "Take a screenshot of the whole screen; screen capture",
         "screenshot:area": "Take a screenshot of an area of the screen; capture a region, snip",
         "screenshot:ocr": "Copy the text in an area of the screen; text recognition, OCR, read text from an image",
-        "screenshot:history": "View and browse saved screenshots with a live preview; copy old screenshots back to the clipboard",
+        "screenshot:gallery": "View and browse saved screenshots in a gallery with live preview and OCR text search; copy old screenshots or their text back to the clipboard",
 
         "spotify:play_pause": "Play or pause the music in Spotify; toggle playback",
         "rex:agents": "Show the AI coding agents running in Rex terminals",

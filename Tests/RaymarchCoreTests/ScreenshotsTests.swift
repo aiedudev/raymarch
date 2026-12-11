@@ -60,4 +60,52 @@ import Testing
         #expect(Screenshots.search(listed, query: "MOCK").map(\.name) == ["mock-ui.JPG"])
         #expect(Screenshots.search(listed, query: "nonexistent").isEmpty)
     }
+
+    @Test func ocrIndexPersistsValidatesPrunesAndMatchesSearch() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("raymarch-ocr-idx-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let e1 = ScreenshotEntry(url: dir.appendingPathComponent("Screenshot 2026-12-11 at 01.00.00.png"),
+                                 name: "Screenshot 2026-12-11 at 01.00.00.png", date: t1, bytes: 1024)
+        let e2 = ScreenshotEntry(url: dir.appendingPathComponent("Screenshot 2026-12-11 at 02.00.00.png"),
+                                 name: "Screenshot 2026-12-11 at 02.00.00.png", date: t1, bytes: 2048)
+
+        var index = ScreenshotOCRIndex()
+        #expect(index.needsIndexing(e1) == true)
+        index.set("Error: ECONNREFUSED 127.0.0.1:8080\nCheck oMLX server", for: e1)
+        // Empty-text screenshot (e.g. photo) is cached and not re-indexed
+        index.set("", for: e2)
+        #expect(index.needsIndexing(e1) == false)
+        #expect(index.needsIndexing(e2) == false)
+
+        // Modified file (different size or mtime) invalidates cache
+        let e1Edited = ScreenshotEntry(url: e1.url, name: e1.name, date: t1, bytes: 9999)
+        #expect(index.needsIndexing(e1Edited) == true)
+        #expect(index.text(for: e1Edited) == nil)
+
+        // Round-trip save & load
+        let cacheURL = dir.appendingPathComponent("screenshot-ocr.json")
+        index.save(to: cacheURL)
+        var loaded = ScreenshotOCRIndex.load(from: cacheURL)
+        #expect(loaded.text(for: e1) == "Error: ECONNREFUSED 127.0.0.1:8080\nCheck oMLX server")
+        #expect(loaded.text(for: e2) == "")
+
+        // Search matches OCR text, mixed filename + OCR tokens, and ignores empty-text entries
+        #expect(Screenshots.search([e1, e2], query: "econnrefused omlx", ocrIndex: loaded) == [e1])
+        #expect(Screenshots.search([e1, e2], query: "2026-12-11 8080", ocrIndex: loaded) == [e1])
+        #expect(Screenshots.search([e1, e2], query: "missingword", ocrIndex: loaded).isEmpty)
+
+        // Prune removes deleted entries
+        #expect(loaded.prune(keeping: [e1.url.path]) == true)
+        #expect(loaded.needsIndexing(e2) == true)
+        #expect(loaded.prune(keeping: [e1.url.path]) == false)
+
+        // Snippet highlights around matching token
+        let snip = Screenshots.snippet(in: "Line one\n\nError: ECONNREFUSED 127.0.0.1:8080", matching: "econnrefused", maxLength: 40)
+        #expect(snip != nil)
+        #expect(snip!.localizedCaseInsensitiveContains("ECONNREFUSED") == true)
+        #expect(Screenshots.snippet(in: "   \n  ", matching: "") == nil)
+    }
 }
