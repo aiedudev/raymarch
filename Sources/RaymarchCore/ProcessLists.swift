@@ -32,6 +32,71 @@ public enum ProcessLists {
         }
     }
 
+    /// Critical macOS system processes & daemons that `macos:kill` hides so the user cannot accidentally
+    /// crash their login session or break OS services.
+    public static let protectedSystemProcessNames: Set<String> = [
+        "kernel_task", "launchd", "windowserver", "loginwindow", "finder", "dock",
+        "systemuiserver", "controlcenter", "notificationcenter", "windowmanager",
+        "spotlight", "coreservicesuiagent", "coreservicesd", "mds", "mds_stores",
+        "mds_sync", "fseventsd", "diskarbitrationd", "distnoted", "cfprefsd",
+        "usereventagent", "powerd", "logd", "configd", "opendirectoryd",
+        "securityd", "trustd", "tccd", "bluetoothd", "airportd", "coreaudiod",
+        "corebrightnessd", "hidd", "notifyd", "syslogd", "runningboardd",
+        "launchservicesd", "lsd", "secd", "keybagd", "biometrickitd",
+        "watchdogd", "thermald", "universalaccessd",
+    ]
+
+    /// Returns true if `process` is a critical macOS system process that should not be offered in `macos:kill`.
+    public static func isProtectedSystemProcess(_ process: RunningProcess) -> Bool {
+        if process.pid <= 1 { return true }
+        if protectedSystemProcessNames.contains(process.name.lowercased()) { return true }
+        let p = process.path
+        if p.hasPrefix("/System/Library/PrivateFrameworks/")
+            || p.hasPrefix("/System/Library/Frameworks/")
+            || p.hasPrefix("/usr/libexec/")
+            || p.hasPrefix("/sbin/") {
+            return true
+        }
+        return false
+    }
+
+    /// SF Symbol name for popular CLI/terminal tools and agents when no `.app` icon or brand SVG applies.
+    public static func toolSymbol(for name: String) -> String {
+        let lower = name.lowercased()
+        switch lower {
+        case "agy", "antigravity":
+            return "sparkles"
+        case "pi":
+            return "function"
+        case "ollama", "omlx", "llama-server", "llama-cli", "vllm":
+            return "cpu"
+        case "nvim", "vim", "vi", "hx", "helix", "nano", "emacs", "python", "python3", "uv", "ipython":
+            return "chevron.left.forwardslash.chevron.right"
+        case "btop", "htop", "top", "asitop", "mactop", "nvtop", "glances":
+            return "waveform.path.ecg"
+        case "tmux", "zellij", "screen":
+            return "rectangle.split.2x2"
+        case "git", "lazygit", "gh", "jj":
+            return "arrow.triangle.branch"
+        case "docker", "colima", "podman", "kubectl", "containerd":
+            return "shippingbox"
+        case "node", "bun", "deno", "npm", "pnpm", "yarn", "tsx":
+            return "cube"
+        case "cargo", "rustc", "go", "swift", "swiftc", "clang", "make", "cmake", "zig":
+            return "hammer"
+        case "ssh", "mosh", "tailscaled", "cloudflared", "ngrok":
+            return "network"
+        case "postgres", "psql", "redis-server", "mongod", "sqlite3", "mysqld":
+            return "cylinder.split.1x2"
+        case "ffmpeg", "mpv", "yt-dlp":
+            return "film"
+        default:
+            if lower.hasPrefix("python") { return "chevron.left.forwardslash.chevron.right" }
+            if lower.hasPrefix("mlx") || lower.hasPrefix("llama") { return "cpu" }
+            return "terminal"
+        }
+    }
+
     public struct ProcessGroup: Sendable {
         /// Stable grouping key (`appPath` for `.app` bundles, otherwise executable `path`).
         public let key: String

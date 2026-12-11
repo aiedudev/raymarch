@@ -86,4 +86,26 @@ import Testing
         #expect(byMem[0].matches("renderer") == true)
         #expect(byMem[0].matches("43") == true)
     }
+
+    @Test func protectsCriticalMacOSProcessesAndMapsToolSymbols() {
+        let output = """
+                1   0.1   2048 Mon Dec  7 19:00:46 2026     /sbin/launchd
+              120   8.0  90000 Mon Dec  7 19:00:47 2026     /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+              250   1.0  30000 Mon Dec  7 19:00:48 2026     /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder
+              310   0.5  12000 Mon Dec  7 19:00:49 2026     /usr/libexec/logd
+              400   2.0  40000 Mon Dec  7 19:00:50 2026     /System/Applications/Safari.app/Contents/MacOS/Safari
+              401   5.0  20000 Mon Dec  7 19:00:51 2026     /opt/homebrew/bin/nvim
+            """
+        let rows = ProcessLists.processes(output)
+        let killable = rows.filter { !ProcessLists.isProtectedSystemProcess($0) }
+        #expect(killable.map(\.name) == ["nvim", "Safari"])
+
+        #expect(ProcessLists.toolSymbol(for: "nvim") == "chevron.left.forwardslash.chevron.right")
+        #expect(ProcessLists.toolSymbol(for: "btop") == "waveform.path.ecg")
+        #expect(ProcessLists.toolSymbol(for: "tmux") == "rectangle.split.2x2")
+        #expect(ProcessLists.toolSymbol(for: "agy") == "sparkles")
+        #expect(ProcessLists.toolSymbol(for: "pi") == "function")
+        #expect(ProcessLists.toolSymbol(for: "ollama") == "cpu")
+        #expect(ProcessLists.toolSymbol(for: "zsh") == "terminal")
+    }
 }

@@ -123,7 +123,9 @@ final class ProcessMonitor {
         switch list {
         case .kill:
             let myPID = ProcessInfo.processInfo.processIdentifier
-            let eligible = snapshot.processes.filter { $0.pid != myPID }
+            let eligible = snapshot.processes.filter {
+                $0.pid != myPID && !ProcessLists.isProtectedSystemProcess($0)
+            }
             let groups = ProcessLists.grouped(eligible, by: listing.sortOrder).filter { $0.matches(typed) }
             guard !groups.isEmpty else { break }
 
@@ -139,10 +141,17 @@ final class ProcessMonitor {
                 )
             }
 
+            func iconFields(name: String, appPath: String?) -> (iconPath: String?, symbol: String?, image: NSImage?) {
+                if let appPath { return (appPath, nil, nil) }
+                if let brand = HarnessLogo.image(for: name) { return (nil, nil, brand) }
+                return (nil, ProcessLists.toolSymbol(for: name), nil)
+            }
+
             for group in groups {
                 if group.processes.count == 1, let process = group.processes.first {
                     let cpu = String(format: "%.1f%%", process.cpu)
                     let memory = formatMemory(process.residentKiB)
+                    let icon = iconFields(name: process.name, appPath: process.appPath)
                     let extra: [(title: String, keys: [String], run: () -> Void)] = [
                         (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
                             instantKill([process], signal: .terminate, listing: listing)
@@ -162,8 +171,9 @@ final class ProcessMonitor {
                     ]
                     let item = PanelItem(
                         title: process.name,
-                        iconPath: process.appPath,
-                        symbol: process.appPath == nil ? "terminal" : nil,
+                        iconPath: icon.iconPath,
+                        symbol: icon.symbol,
+                        image: icon.image,
                         kind: ItemKind(label: "\(cpu) · \(memory) · PID \(process.pid)", standalone: true),
                         keepsOpen: false,
                         copy: (title: "Copy PID", run: { Self.copyToPasteboard(String(process.pid)) }),
@@ -184,6 +194,7 @@ final class ProcessMonitor {
                 let memory = formatMemory(group.totalResidentKiB)
                 let groupKey = group.key
                 let groupPath = group.appPath ?? group.processes.first?.path ?? group.key
+                let icon = iconFields(name: group.name, appPath: group.appPath)
 
                 let toggleExpand: () -> Void = { [unowned self] in
                     if listing.expandedGroups.contains(groupKey) {
@@ -215,8 +226,9 @@ final class ProcessMonitor {
 
                 let header = PanelItem(
                     title: "\(glyph) \(group.name) (\(group.processes.count))",
-                    iconPath: group.appPath,
-                    symbol: group.appPath == nil ? "terminal" : nil,
+                    iconPath: icon.iconPath,
+                    symbol: icon.symbol,
+                    image: icon.image,
                     kind: ItemKind(label: "\(cpu) · \(memory) · \(group.processes.count) procs", standalone: true),
                     keepsOpen: false,
                     copy: (title: "Copy PIDs", run: {
