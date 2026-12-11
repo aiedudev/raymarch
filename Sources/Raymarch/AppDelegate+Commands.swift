@@ -39,6 +39,7 @@ extension AppDelegate {
                 toggle(colorMode, named: "colors")
             },
             Command(id: "macos:sleep", title: "macos:sleep") { Power.sleep() },
+            Command(id: "macos:lock", title: "macos:lock") { Power.lockScreen() },
             Command(id: "macos:restart", title: "macos:restart") { Power.restart() },
             Command(id: "macos:shut_down", title: "macos:shut_down") { Power.shutDown() },
             Command(id: "macos:empty_trash", title: "macos:empty_trash") { Trash.empty() },
@@ -57,10 +58,25 @@ extension AppDelegate {
                             panel.dismiss()
                             Caffeinate.on(for: secs)
                         } else {
-                            panel.present(caffeinateForMode, query: typed)
+                            panel.present(caffeinatePickerMode(lockScreen: false), query: typed)
                         }
                     }) { [unowned self] in
-                panel.present(caffeinateForMode, query: "")
+                panel.present(caffeinatePickerMode(lockScreen: false), query: "")
+            },
+            Command(id: "macos:caffeinate_lock", title: "macos:caffeinate_lock", keepsOpen: true,
+                    stateSymbol: { (Caffeinate.isOn && Caffeinate.isSystemOnly) ? "lock.fill" : nil },
+                    withText: { [unowned self] typed in
+                        if CaffeinateDuration.isIndefinite(typed) {
+                            panel.dismiss()
+                            Caffeinate.on(for: nil, lockScreen: true)
+                        } else if let secs = CaffeinateDuration.parse(typed) {
+                            panel.dismiss()
+                            Caffeinate.on(for: secs, lockScreen: true)
+                        } else {
+                            panel.present(caffeinatePickerMode(lockScreen: true), query: typed)
+                        }
+                    }) { [unowned self] in
+                panel.present(caffeinatePickerMode(lockScreen: true), query: "")
             },
             Command(id: "macos:caffeinate_lid", title: "macos:caffeinate_lid", keepsOpen: true,
                     stateSymbol: { Caffeinate.allowLidClosed ? "checkmark.square" : nil }) {
@@ -80,9 +96,14 @@ extension AppDelegate {
         return (list + activeExtensions.flatMap { $0.qualifiedCommands } + scripts).filter { !config.disabledCommands.contains($0.id) }
     }
 
-    /// Picker for `macos:caffeinate_for`: presets + freeform duration parsing (e.g. "30m", "2h", "1h30m", "1:30", "until 5pm").
-    var caffeinateForMode: PanelMode {
-        PanelMode(name: "caffeinate-for", placeholder: "type a duration (e.g. 25m, 1h30m, 1:30, until 5pm)") { q in
+    /// Picker for `macos:caffeinate_for` and `macos:caffeinate_lock`:
+    /// presets + freeform duration parsing (e.g. "30m", "2h", "1h30m", "1:30", "until 5pm").
+    func caffeinatePickerMode(lockScreen: Bool) -> PanelMode {
+        let modeName = lockScreen ? "caffeinate-lock" : "caffeinate-for"
+        let placeholder = lockScreen
+            ? "keep awake & lock for (e.g. 2h, 1h30m, until 5pm, 0)"
+            : "type a duration (e.g. 25m, 1h30m, 1:30, until 5pm)"
+        return PanelMode(name: modeName, placeholder: placeholder) { q in
             let trimmed = q.trimmingCharacters(in: .whitespaces)
             var items: [PanelItem] = []
 
@@ -101,24 +122,24 @@ extension AppDelegate {
             let matchedIndefinite = CaffeinateDuration.isIndefinite(trimmed)
             if matchedIndefinite {
                 items.append(PanelItem(
-                    title: "Indefinitely",
+                    title: lockScreen ? "Indefinitely & Lock Screen" : "Indefinitely",
                     iconPath: nil,
-                    symbol: "infinity",
-                    kind: ItemKind(label: "No limit", standalone: true)
+                    symbol: lockScreen ? "lock.fill" : "infinity",
+                    kind: ItemKind(label: lockScreen ? "Lock · No limit" : "No limit", standalone: true)
                 ) {
-                    Caffeinate.on(for: nil)
+                    Caffeinate.on(for: nil, lockScreen: lockScreen)
                 })
             }
 
             if !trimmed.isEmpty, let secs = CaffeinateDuration.parse(trimmed) {
                 let formatted = CaffeinateDuration.format(secs)
                 items.append(PanelItem(
-                    title: "Keep awake for \(formatted)",
+                    title: lockScreen ? "Keep awake & lock for \(formatted)" : "Keep awake for \(formatted)",
                     iconPath: nil,
-                    symbol: "cup.and.heat.waves.fill",
-                    kind: ItemKind(label: "Custom", standalone: true)
+                    symbol: lockScreen ? "lock.fill" : "cup.and.heat.waves.fill",
+                    kind: ItemKind(label: lockScreen ? "Lock · Custom" : "Custom", standalone: true)
                 ) {
-                    Caffeinate.on(for: secs)
+                    Caffeinate.on(for: secs, lockScreen: lockScreen)
                 })
             }
 
@@ -141,14 +162,15 @@ extension AppDelegate {
                     return preset.title.localizedCaseInsensitiveContains(trimmed)
                 }
             for preset in matchingPresets {
-                let label = preset.seconds.map(CaffeinateDuration.format) ?? "No limit"
+                let baseLabel = preset.seconds.map(CaffeinateDuration.format) ?? "No limit"
+                let label = lockScreen ? "Lock · \(baseLabel)" : baseLabel
                 items.append(PanelItem(
                     title: preset.title,
                     iconPath: nil,
-                    symbol: preset.seconds == nil ? "infinity" : "timer",
+                    symbol: lockScreen ? "lock.fill" : (preset.seconds == nil ? "infinity" : "timer"),
                     kind: ItemKind(label: label)
                 ) {
-                    Caffeinate.on(for: preset.seconds)
+                    Caffeinate.on(for: preset.seconds, lockScreen: lockScreen)
                 })
             }
 

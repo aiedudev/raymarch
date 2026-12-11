@@ -1,7 +1,37 @@
 import AppKit
+import Darwin
 
-/// Sleeps, restarts or shuts down the Mac.
+/// Sleeps, locks, restarts or shuts down the Mac.
 enum Power {
+    /// Locks the Mac screen immediately (same as Apple menu > Lock Screen / Ctrl+Cmd+Q),
+    /// waiting for held keys to be released so key-up doesn't disturb the lock screen.
+    static func lockScreen() {
+        Task { @MainActor in
+            await HotKey.keysReleased(within: 10)
+            try? await Task.sleep(for: .milliseconds(150))
+            lockScreenNow()
+        }
+    }
+
+    private static func lockScreenNow() {
+        typealias SACLockScreenImmediateFn = @convention(c) () -> Int32
+        let path = "/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"
+        guard let handle = dlopen(path, RTLD_LAZY) else {
+            NSLog("raymarch: failed to open login.framework for lock screen")
+            return
+        }
+        defer { dlclose(handle) }
+        guard let sym = dlsym(handle, "SACLockScreenImmediate") else {
+            NSLog("raymarch: SACLockScreenImmediate symbol not found")
+            return
+        }
+        let fn = unsafeBitCast(sym, to: SACLockScreenImmediateFn.self)
+        let rc = fn()
+        if rc != 0 {
+            NSLog("raymarch: SACLockScreenImmediate returned \(rc)")
+        }
+    }
+
     /// Sleeps the Mac as Apple menu > Sleep does, once every key is let go: loginwindow turns the display off
     /// at once and then sleeps the system. `pmset sleepnow` left the display on for the seconds sleep takes to
     /// settle (Karabiner alone holds it up for three), and a touch of the keyboard or trackpad in that time woke

@@ -68,4 +68,21 @@ import Testing
         #expect(!CaffeinateDuration.isIndefinite("30m"))
         #expect(!CaffeinateDuration.isIndefinite(""))
     }
+
+    @Test func batteryGuardStopsOnlyWhenUnpluggedAtOrBelowFloor() {
+        // Desktop Mac (no internal battery)
+        #expect(CaffeinateBatteryGuard.shouldStop(status: nil) == false)
+        // Plugged into AC power, even at low percentage
+        #expect(CaffeinateBatteryGuard.shouldStop(status: .init(isOnBattery: false, percent: 5)) == false)
+        #expect(CaffeinateBatteryGuard.shouldStop(status: .init(isOnBattery: false, percent: 100)) == false)
+        // Unplugged above floor
+        #expect(CaffeinateBatteryGuard.shouldStop(status: .init(isOnBattery: true, percent: 16)) == false)
+        #expect(CaffeinateBatteryGuard.shouldStop(status: .init(isOnBattery: true, percent: 80)) == false)
+        // Unplugged at or below default floor (15%)
+        #expect(CaffeinateBatteryGuard.shouldStop(status: .init(isOnBattery: true, percent: 15)) == true)
+        #expect(CaffeinateBatteryGuard.shouldStop(status: .init(isOnBattery: true, percent: 10)) == true)
+        #expect(CaffeinateBatteryGuard.shouldStop(status: .init(isOnBattery: true, percent: 0)) == true)
+        // Disabled floor (<= 0) never triggers
+        #expect(CaffeinateBatteryGuard.shouldStop(status: .init(isOnBattery: true, percent: 5), floorPercent: 0) == false)
+    }
 }

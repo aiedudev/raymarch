@@ -191,3 +191,26 @@ private extension Character {
         return v >= 48 && v <= 57
     }
 }
+
+/// Pure decision helper for stopping caffeinate automatically when running on low battery.
+public enum CaffeinateBatteryGuard {
+    /// Default minimum battery percentage when unplugged before caffeinate auto-stops.
+    public static let defaultFloorPercent = 15
+
+    public struct Status: Equatable, Sendable {
+        public let isOnBattery: Bool
+        public let percent: Int
+
+        public init(isOnBattery: Bool, percent: Int) {
+            self.isOnBattery = isOnBattery
+            self.percent = percent
+        }
+    }
+
+    /// Returns true when the Mac is on battery power and at or below `floorPercent`.
+    /// Never triggers on AC power, desktop Macs (`status == nil`), or when `floorPercent <= 0`.
+    public static func shouldStop(status: Status?, floorPercent: Int = defaultFloorPercent) -> Bool {
+        guard floorPercent > 0, let status, status.isOnBattery else { return false }
+        return status.percent <= floorPercent
+    }
+}
