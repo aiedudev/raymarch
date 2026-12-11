@@ -15,6 +15,7 @@ public enum CommandDescriptions {
         "macos:restart": "Restart the Mac; reboot the computer",
         "macos:shut_down": "Shut down the Mac; power off the computer, turn it off",
         "macos:empty_trash": "Empty the Trash; delete the files in the bin for good and free disk space",
+        "macos:eject_all_disks": "Eject all mounted external drives, USB disks, SD cards, disk images (DMGs), and network volumes",
         "macos:caffeinate": "Keep the Mac awake: prevent sleep and stop the display from turning off or dimming, like coffee. Run again to let it sleep",
         "macos:caffeinate_for": "Keep the Mac awake for a set duration or timer (e.g. 30 minutes, 2 hours); prevent sleep temporarily",
         "macos:caffeinate_lock": "Keep the Mac awake in the background while locking the screen immediately (away mode for local AI runs and agents)",
