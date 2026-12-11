@@ -114,7 +114,10 @@ final class DiskEjectorController {
     }
 
     private func killBlocker(_ blocker: DiskBlocker, signal: Int32, diskIndex: Int) {
-        _ = Darwin.kill(blocker.pid, signal)
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        if blocker.pid > 1 && blocker.pid != myPID {
+            _ = Darwin.kill(blocker.pid, signal)
+        }
         guard !isRunning else { return }
         isRunning = true
         runTask = Task { [weak self] in
@@ -123,6 +126,27 @@ final class DiskEjectorController {
             await self.ejectRow(at: diskIndex, force: false)
             self.isRunning = false
             self.host.refresh("eject-disks")
+        }
+    }
+
+    private func forceKillAllBlockers(_ blockers: [DiskBlocker], thenRetryDisk index: Int?) {
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        var seen: Set<Int32> = []
+        for blocker in blockers where blocker.pid > 1 && blocker.pid != myPID && seen.insert(blocker.pid).inserted {
+            _ = Darwin.kill(blocker.pid, SIGKILL)
+        }
+        guard !isRunning else { return }
+        isRunning = true
+        runTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let self else { return }
+            if let index {
+                await self.ejectRow(at: index, force: false)
+                self.isRunning = false
+                self.host.refresh("eject-disks")
+            } else {
+                await self.ejectAllRows()
+            }
         }
     }
 
@@ -163,6 +187,22 @@ final class DiskEjectorController {
                     ) { [unowned self] in
                         runTask = Task { [weak self] in await self?.ejectAllRows() }
                     })
+                    let allBlockers = rows.flatMap { row -> [DiskBlocker] in
+                        if case .failed(_, let blockers) = row.state { return blockers }
+                        return []
+                    }
+                    let uniqueBlockerCount = Set(allBlockers.map(\.pid)).count
+                    if uniqueBlockerCount > 0 {
+                        items.append(PanelItem(
+                            title: "Force Kill All Blocking Apps (\(uniqueBlockerCount)) & Eject",
+                            iconPath: nil,
+                            symbol: "xmark.octagon.fill",
+                            kind: ItemKind(label: "SIGKILL all", standalone: true),
+                            keepsOpen: true
+                        ) { [unowned self] in
+                            forceKillAllBlockers(allBlockers, thenRetryDisk: nil)
+                        })
+                    }
                 } else {
                     items.append(PanelItem(
                         title: ejectedCount == 1 ? "Ejected 1 disk" : "Ejected all \(ejectedCount) disks",
@@ -217,6 +257,14 @@ final class DiskEjectorController {
                     }
                     if matchesDisk || !matchingBlockers.isEmpty {
                         let shortReason = reason.count > 44 ? String(reason.prefix(43)) + "…" : reason
+                        var diskExtra: [(title: String, keys: [String], run: () -> Void)] = []
+                        if !blockers.isEmpty {
+                            diskExtra.append(("Force Kill All Blockers (\(blockers.count)) & Eject", [], { [unowned self] in
+                                forceKillAllBlockers(blockers, thenRetryDisk: i)
+                            }))
+                        }
+                        diskExtra.append(("Force Eject \(vol.name)", [], { [unowned self] in retrySingle(at: i, force: true) }))
+                        diskExtra.append(("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([vol.url]) }))
                         items.append(PanelItem(
                             title: "\(vol.name) — could not eject",
                             iconPath: nil,
@@ -224,13 +272,22 @@ final class DiskEjectorController {
                             kind: ItemKind(label: shortReason, standalone: true),
                             keepsOpen: true,
                             launchTitle: "Retry Eject",
-                            extraActions: [
-                                ("Force Eject \(vol.name)", [], { [unowned self] in retrySingle(at: i, force: true) }),
-                                ("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([vol.url]) }),
-                            ]
+                            extraActions: diskExtra
                         ) { [unowned self] in
                             retrySingle(at: i, force: false)
                         })
+
+                        if blockers.count > 1 && matchesDisk {
+                            items.append(PanelItem(
+                                title: "  Force Kill All \(blockers.count) Blockers on \(vol.name) & Eject",
+                                iconPath: nil,
+                                symbol: "xmark.octagon.fill",
+                                kind: ItemKind(label: "SIGKILL all", standalone: true),
+                                keepsOpen: true
+                            ) { [unowned self] in
+                                forceKillAllBlockers(blockers, thenRetryDisk: i)
+                            })
+                        }
 
                         if blockers.isEmpty && matchesDisk {
                             items.append(PanelItem(
