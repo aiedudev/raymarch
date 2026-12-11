@@ -115,19 +115,16 @@ final class ClipboardExtension: LauncherExtension {
     }
 
     private func openImagePreview(_ entry: ClipEntry, image: ClipImage) {
-        let returnQuery = lastQuery
         let url = monitor.imageURL(image)
         let decrypt = monitor.imageDecryptor()
         let title = "\(entry.preview) · \(image.width) × \(image.height)"
-        let previewMode = ImageLightboxView.mode(
-            name: "clipboard-image-preview",
+        ImageLightboxWindow.show(
             title: title,
             url: url,
             decrypt: decrypt,
-            onCopy: { [unowned self] in monitor.copy(entry) },
-            onClose: { [unowned self] in host.show(mode, returnQuery) }
+            appearance: host.appearance(),
+            onCopy: { [unowned self] in monitor.copy(entry) }
         )
-        host.show(previewMode, "")
     }
 
     private static let copiedFormat: DateFormatter = {

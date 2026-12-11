@@ -124,6 +124,7 @@ extension LauncherPanel {
 
     // Another window took key (a click elsewhere, a window manager switch): focus is already moving.
     func windowDidResignKey(_ notification: Notification) {
+        if ImageLightboxWindow.isOpen { return }
         if config.closeOnFocusLoss, !mode.staysOpen { dismiss(restoreFocus: false) }
     }
 

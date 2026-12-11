@@ -1,13 +1,154 @@
 import AppKit
 import RaymarchCore
 
-/// Full-panel zoomable image preview for `screenshot:gallery` (Enter) and `clipboard:history` (`Ctrl+Enter`).
-/// Supports `+` / `=` zoom in, `-` zoom out, `0` reset to 100% actual size, `f` fit to panel,
-/// `⌘C` copy image, trackpad/arrow panning when zoomed, and `Esc` / `Ctrl+Enter` to return.
+/// Floating Quick Look-style zoomable image preview window for `screenshot:gallery` (Enter) and
+/// `clipboard:history` (`Ctrl+Enter`). Expands freely beyond the launcher window up to 92% of the
+/// active screen and dynamically resizes as you zoom (`+`/`-`/`0`/`f`).
+@MainActor
+final class ImageLightboxWindow: NSObject, NSWindowDelegate {
+    private static var current: ImageLightboxWindow?
+    static var isOpen: Bool { current != nil }
+
+    private let panel: LightboxPanel
+    private let view: ImageLightboxView
+    private weak var returnWindow: NSWindow?
+    private var keyMonitor: Any?
+
+    static func show(
+        title: String,
+        url: URL,
+        decrypt: (@Sendable (Data) -> Data?)? = nil,
+        appearance: Config.Appearance,
+        onCopy: @escaping () -> Void
+    ) {
+        current?.close(restoreParent: false)
+        let parent = NSApp.keyWindow
+        let screen = parent?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let instance = ImageLightboxWindow(
+            title: title,
+            url: url,
+            decrypt: decrypt,
+            appearance: appearance,
+            screen: screen,
+            returnWindow: parent,
+            onCopy: onCopy
+        )
+        current = instance
+        instance.present()
+    }
+
+    static func closeCurrent() {
+        current?.close(restoreParent: true)
+    }
+
+    private init(
+        title: String,
+        url: URL,
+        decrypt: (@Sendable (Data) -> Data?)?,
+        appearance: Config.Appearance,
+        screen: NSScreen?,
+        returnWindow: NSWindow?,
+        onCopy: @escaping () -> Void
+    ) {
+        self.returnWindow = returnWindow
+        let font = NSFont.systemFont(ofSize: appearance.fontSize)
+        let initialSize = NSSize(width: 720, height: 480)
+        let frame = Self.centeredFrame(size: initialSize, on: screen)
+
+        panel = LightboxPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.isMovableByWindowBackground = true
+        panel.isReleasedWhenClosed = false
+
+        var closeAction: (() -> Void)?
+        var resizeAction: ((NSSize) -> Void)?
+        view = ImageLightboxView(
+            title: title,
+            url: url,
+            decrypt: decrypt,
+            appearance: appearance,
+            font: font,
+            screenSize: { screen?.visibleFrame.size ?? NSSize(width: 1440, height: 900) },
+            onResizeWindow: { size in resizeAction?(size) },
+            onCopy: onCopy,
+            onClose: { closeAction?() }
+        )
+
+        super.init()
+
+        closeAction = { [weak self] in self?.close(restoreParent: true) }
+        resizeAction = { [weak self] targetSize in
+            guard let self else { return }
+            let targetScreen = self.panel.screen ?? screen
+            let nextFrame = Self.centeredFrame(size: targetSize, on: targetScreen)
+            self.panel.setFrame(nextFrame, display: true, animate: false)
+        }
+
+        panel.delegate = self
+        panel.contentView = view
+    }
+
+    private func present() {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.panel.isKeyWindow else { return event }
+            return self.view.handleKey(event) ? nil : event
+        }
+    }
+
+    private func close(restoreParent: Bool) {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        panel.delegate = nil
+        panel.orderOut(nil)
+        if Self.current === self { Self.current = nil }
+        if restoreParent, let parent = returnWindow, parent.isVisible {
+            parent.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        // Clicking outside the lightbox closes it; if focus left Raymarch, also let the launcher close.
+        let appStillActive = NSApp.isActive
+        close(restoreParent: appStillActive)
+    }
+
+    private static func centeredFrame(size: NSSize, on screen: NSScreen?) -> NSRect {
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let maxW = (visible.width * 0.92).rounded()
+        let maxH = (visible.height * 0.92).rounded()
+        let w = min(maxW, max(380, size.width.rounded()))
+        let h = min(maxH, max(200, size.height.rounded()))
+        let x = (visible.midX - w / 2).rounded()
+        let y = (visible.midY - h / 2).rounded()
+        return NSRect(x: x, y: y, width: w, height: h)
+    }
+}
+
+private final class LightboxPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+/// Content view inside `ImageLightboxWindow`.
 @MainActor
 final class ImageLightboxView: NSView {
     private let theme: Config.Appearance
     private let titleText: String
+    private let screenSize: () -> NSSize
+    private let onResizeWindow: (NSSize) -> Void
     private let onCopy: () -> Void
     private let onClose: () -> Void
 
@@ -20,14 +161,16 @@ final class ImageLightboxView: NSView {
     private let imageView = NSImageView()
     private let footerDivider = NSView()
     private let footerBar = NSView()
-    private let hintLabel = NSTextField(labelWithString: "+ / - Zoom   ·   0 Actual Size   ·   f Fit   ·   ⌘C Copy   ·   Esc Back")
+    private let hintLabel = NSTextField(labelWithString: "+ / - Zoom   ·   0 Actual Size   ·   f Fit   ·   ⌘C Copy   ·   Esc Close")
     private let statusLabel = NSTextField(labelWithString: "")
 
     private var loadedImage: NSImage?
-    /// `nil` = fit to viewport; otherwise explicit scale relative to 1:1 points (e.g. `1.0` = 100% actual size).
+    /// `nil` = fit cleanly on screen (up to 88% of screen); otherwise explicit scale relative to 1:1 points.
     private var zoomScale: CGFloat? = nil
     private var statusClear: DispatchWorkItem?
 
+    private static let headerH: CGFloat = 34
+    private static let footerH: CGFloat = 30
     private static let minZoom: CGFloat = 0.1
     private static let maxZoom: CGFloat = 8.0
     private static let zoomStep: CGFloat = 1.25
@@ -38,11 +181,15 @@ final class ImageLightboxView: NSView {
         decrypt: (@Sendable (Data) -> Data?)? = nil,
         appearance: Config.Appearance,
         font: NSFont,
+        screenSize: @escaping () -> NSSize,
+        onResizeWindow: @escaping (NSSize) -> Void,
         onCopy: @escaping () -> Void,
         onClose: @escaping () -> Void
     ) {
         self.theme = appearance
         self.titleText = title
+        self.screenSize = screenSize
+        self.onResizeWindow = onResizeWindow
         self.onCopy = onCopy
         self.onClose = onClose
         super.init(frame: .zero)
@@ -56,6 +203,13 @@ final class ImageLightboxView: NSView {
     override var isFlipped: Bool { true }
 
     private func buildUI(font: NSFont) {
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(theme.background).cgColor
+        layer?.cornerRadius = theme.cornerRadius
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor(theme.border).cgColor
+        layer?.masksToBounds = true
+
         let fg = NSColor(theme.foreground)
         let dim = NSColor(theme.dimmed)
         let border = NSColor(theme.border)
@@ -112,7 +266,7 @@ final class ImageLightboxView: NSView {
                 guard let self else { return }
                 self.loadedImage = image
                 self.imageView.image = image
-                self.updateZoomLayout()
+                self.applyZoomAndResizeWindow()
             }
         }
     }
@@ -120,28 +274,26 @@ final class ImageLightboxView: NSView {
     override func layout() {
         super.layout()
         let pad = theme.padding
-        let headerH: CGFloat = 34
-        let footerH: CGFloat = 30
         let w = bounds.width
         let h = bounds.height
 
-        headerBar.frame = NSRect(x: 0, y: 0, width: w, height: headerH)
-        let zoomW: CGFloat = 72
-        zoomLabel.frame = NSRect(x: w - pad - zoomW, y: (headerH - 18) / 2, width: zoomW, height: 18)
-        titleLabel.frame = NSRect(x: pad, y: (headerH - 18) / 2, width: max(40, w - pad * 3 - zoomW), height: 18)
-        headerDivider.frame = NSRect(x: 0, y: headerH, width: w, height: 1)
+        headerBar.frame = NSRect(x: 0, y: 0, width: w, height: Self.headerH)
+        let zoomW: CGFloat = 86
+        zoomLabel.frame = NSRect(x: w - pad - zoomW, y: (Self.headerH - 18) / 2, width: zoomW, height: 18)
+        titleLabel.frame = NSRect(x: pad, y: (Self.headerH - 18) / 2, width: max(40, w - pad * 3 - zoomW), height: 18)
+        headerDivider.frame = NSRect(x: 0, y: Self.headerH, width: w, height: 1)
 
-        footerBar.frame = NSRect(x: 0, y: h - footerH, width: w, height: footerH)
-        footerDivider.frame = NSRect(x: 0, y: h - footerH - 1, width: w, height: 1)
+        footerBar.frame = NSRect(x: 0, y: h - Self.footerH, width: w, height: Self.footerH)
+        footerDivider.frame = NSRect(x: 0, y: h - Self.footerH - 1, width: w, height: 1)
         let statusW: CGFloat = 80
-        statusLabel.frame = NSRect(x: w - pad - statusW, y: (footerH - 16) / 2, width: statusW, height: 16)
-        hintLabel.frame = NSRect(x: pad, y: (footerH - 16) / 2, width: max(40, w - pad * 3 - statusW), height: 16)
+        statusLabel.frame = NSRect(x: w - pad - statusW, y: (Self.footerH - 16) / 2, width: statusW, height: 16)
+        hintLabel.frame = NSRect(x: pad, y: (Self.footerH - 16) / 2, width: max(40, w - pad * 3 - statusW), height: 16)
 
-        scrollView.frame = NSRect(x: 0, y: headerH + 1, width: w, height: max(0, h - headerH - footerH - 2))
-        updateZoomLayout()
+        scrollView.frame = NSRect(x: 0, y: Self.headerH + 1, width: w, height: max(0, h - Self.headerH - Self.footerH - 2))
+        updateCanvasLayout()
     }
 
-    /// Natural display size in points (Retina-aware: uses backing scale factor so 100% is true 1:1 on screen).
+    /// Natural display size in points (Retina-aware: 100% is true 1:1 on screen).
     private func actualPointSize(for image: NSImage) -> NSSize {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         guard let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 else {
@@ -150,22 +302,38 @@ final class ImageLightboxView: NSView {
         return NSSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
     }
 
-    private func fitScale(for actual: NSSize, in viewport: NSSize) -> CGFloat {
-        guard actual.width > 0, actual.height > 0, viewport.width > 0, viewport.height > 0 else { return 1.0 }
-        let pad: CGFloat = theme.padding * 2
-        let availW = max(1, viewport.width - pad)
-        let availH = max(1, viewport.height - pad)
+    private func screenFitScale(for actual: NSSize) -> CGFloat {
+        let screen = screenSize()
+        let chromeH = Self.headerH + Self.footerH + 2
+        let pad = theme.padding * 2
+        let availW = max(200, screen.width * 0.88 - pad)
+        let availH = max(140, screen.height * 0.88 - chromeH - pad)
+        guard actual.width > 0, actual.height > 0 else { return 1.0 }
         return min(1.0, min(availW / actual.width, availH / actual.height))
     }
 
-    private func updateZoomLayout() {
+    private func applyZoomAndResizeWindow() {
+        guard let image = loadedImage else { return }
+        let actual = actualPointSize(for: image)
+        let scale = zoomScale ?? screenFitScale(for: actual)
+        let imgW = max(1, (actual.width * scale).rounded())
+        let imgH = max(1, (actual.height * scale).rounded())
+        let chromeH = Self.headerH + Self.footerH + 2
+        let pad = theme.padding * 2
+        let desired = NSSize(width: imgW + pad, height: imgH + chromeH + pad)
+        onResizeWindow(desired)
+        updateCanvasLayout()
+        centerScrollView()
+    }
+
+    private func updateCanvasLayout() {
         let viewport = scrollView.contentSize
         guard let image = loadedImage else {
             documentContainer.frame = NSRect(origin: .zero, size: viewport)
             return
         }
         let actual = actualPointSize(for: image)
-        let scale = zoomScale ?? fitScale(for: actual, in: viewport)
+        let scale = zoomScale ?? screenFitScale(for: actual)
         let imgW = max(1, (actual.width * scale).rounded())
         let imgH = max(1, (actual.height * scale).rounded())
         let docW = max(viewport.width, imgW + theme.padding * 2)
@@ -190,23 +358,19 @@ final class ImageLightboxView: NSView {
     private func zoom(by factor: CGFloat) {
         guard let image = loadedImage else { return }
         let actual = actualPointSize(for: image)
-        let current = zoomScale ?? fitScale(for: actual, in: scrollView.contentSize)
-        let next = min(Self.maxZoom, max(Self.minZoom, current * factor))
-        zoomScale = next
-        updateZoomLayout()
-        centerScrollView()
+        let current = zoomScale ?? screenFitScale(for: actual)
+        zoomScale = min(Self.maxZoom, max(Self.minZoom, current * factor))
+        applyZoomAndResizeWindow()
     }
 
     private func resetActualSize() {
         zoomScale = 1.0
-        updateZoomLayout()
-        centerScrollView()
+        applyZoomAndResizeWindow()
     }
 
     private func resetFit() {
         zoomScale = nil
-        updateZoomLayout()
-        centerScrollView()
+        applyZoomAndResizeWindow()
     }
 
     private func centerScrollView() {
@@ -238,13 +402,12 @@ final class ImageLightboxView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
 
-    /// Handles keyboard events forwarded by `LauncherPanel` when this lightbox is mounted as `customView`.
     func handleKey(_ event: NSEvent) -> Bool {
         let mods = Modifiers(event.modifierFlags)
         let code = event.keyCode
         let chars = event.charactersIgnoringModifiers ?? ""
 
-        // Esc or Ctrl+Enter closes back to the list
+        // Esc or Ctrl+Enter closes back to the launcher list
         if code == 53 || (mods == .control && (code == 36 || code == 76)) {
             onClose()
             return true
@@ -270,53 +433,18 @@ final class ImageLightboxView: NSView {
             resetActualSize()
             return true
         }
-        // f fits back into the panel
+        // f fits back to screen
         if mods.isEmpty && chars.lowercased() == "f" {
             resetFit()
             return true
         }
-        // Arrow keys / Ctrl+hjkl pan when zoomed
-        let step: CGFloat = 48
+        // Arrow keys / Ctrl+hjkl pan when zoomed larger than screen
+        let step: CGFloat = 56
         if code == 123 || (mods == .control && code == KeyCombo.keyCodes["h"]) { pan(dx: -step, dy: 0); return true }
         if code == 124 || (mods == .control && code == KeyCombo.keyCodes["l"]) { pan(dx: step, dy: 0); return true }
         if code == 126 || (mods == .control && code == KeyCombo.keyCodes["k"]) { pan(dx: 0, dy: -step); return true }
         if code == 125 || (mods == .control && code == KeyCombo.keyCodes["j"]) { pan(dx: 0, dy: step); return true }
         return true
-    }
-
-    /// Convenience factory for a `PanelMode` hosting this lightbox.
-    static func mode(
-        name: String,
-        title: String,
-        url: URL,
-        decrypt: (@Sendable (Data) -> Data?)? = nil,
-        onCopy: @escaping () -> Void,
-        onClose: @escaping () -> Void
-    ) -> PanelMode {
-        var viewRef: ImageLightboxView?
-        return PanelMode(
-            name: name,
-            placeholder: "",
-            search: { _ in .empty },
-            onClose: onClose,
-            staysOpen: true,
-            customView: { appearance, font in
-                let view = ImageLightboxView(
-                    title: title,
-                    url: url,
-                    decrypt: decrypt,
-                    appearance: appearance,
-                    font: font,
-                    onCopy: onCopy,
-                    onClose: onClose
-                )
-                viewRef = view
-                return view
-            },
-            handleKey: { event in
-                viewRef?.handleKey(event) ?? false
-            }
-        )
     }
 }
 

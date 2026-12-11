@@ -420,18 +420,15 @@ final class ScreenshotExtension: LauncherExtension {
     }
 
     private func openImagePreview(_ entry: ScreenshotEntry) {
-        let returnQuery = lastQuery
         let baseTitle = entry.url.deletingPathExtension().lastPathComponent
         let dims = dimensions(for: entry).map { " · \($0)" } ?? ""
-        let previewMode = ImageLightboxView.mode(
-            name: "screenshot-image-preview",
+        ImageLightboxWindow.show(
             title: "\(baseTitle)\(dims)",
             url: entry.url,
             decrypt: nil,
-            onCopy: { [unowned self] in copyScreenshot(entry) },
-            onClose: { [unowned self] in host.show(historyMode, returnQuery) }
+            appearance: host.appearance(),
+            onCopy: { [unowned self] in copyScreenshot(entry) }
         )
-        host.show(previewMode, "")
     }
 
     private static let dateFormat: DateFormatter = {
