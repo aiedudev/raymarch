@@ -7,6 +7,7 @@ public enum ProcessLists {
 
     public struct RunningProcess: Sendable {
         public let pid: Int32
+        public let ppid: Int32
         public let name: String
         /// Full executable path as reported by `ps` (`comm`).
         public let path: String
@@ -14,6 +15,16 @@ public enum ProcessLists {
         public let residentKiB: Int64
         /// The start time and command as printed by ps. A second read can detect a reused PID.
         public let identity: String
+
+        public init(pid: Int32, ppid: Int32 = 0, name: String, path: String, cpu: Double, residentKiB: Int64, identity: String) {
+            self.pid = pid
+            self.ppid = ppid
+            self.name = name
+            self.path = path
+            self.cpu = cpu
+            self.residentKiB = residentKiB
+            self.identity = identity
+        }
 
         /// The enclosing `.app` bundle path when this process belongs to a macOS app, for showing its real icon.
         public var appPath: String? {
@@ -178,6 +189,61 @@ public enum ProcessLists {
             if let number = UInt16(query) { return port == number }
             return name.localizedCaseInsensitiveContains(query) || transport.rawValue.localizedCaseInsensitiveContains(query)
         }
+    }
+
+    /// Parses `ps -axww -o pid=,ppid=,pcpu=,rss=,lstart=,comm=` in the C locale.
+    public static func processesWithPPID(_ output: String) -> [RunningProcess] {
+        output.split(whereSeparator: \.isNewline).compactMap { line -> RunningProcess? in
+            let fields = line.split(maxSplits: 4, whereSeparator: \.isWhitespace)
+            guard fields.count == 5, let pid = Int32(fields[0]), pid > 0,
+                  let ppid = Int32(fields[1]), ppid >= 0,
+                  let cpu = Double(fields[2]), cpu.isFinite, cpu >= 0,
+                  let residentKiB = Int64(fields[3]), residentKiB >= 0 else { return nil }
+            let identity = fields[4].trimmingCharacters(in: .whitespaces)
+            let startAndCommand = identity.split(maxSplits: 5, whereSeparator: \.isWhitespace)
+            guard startAndCommand.count == 6 else { return nil }
+            let command = startAndCommand[5].trimmingCharacters(in: .whitespaces)
+            let name = (command as NSString).lastPathComponent
+            guard !name.isEmpty else { return nil }
+            return RunningProcess(pid: pid, ppid: ppid, name: name, path: command, cpu: cpu, residentKiB: residentKiB, identity: identity)
+        }.sorted { lhs, rhs in
+            lhs.cpu == rhs.cpu ? lhs.pid < rhs.pid : lhs.cpu > rhs.cpu
+        }
+    }
+
+    /// Maps each running process PID to the Rex terminal (`session / window`) that owns it
+    /// by walking up its `ppid` ancestry chain until hitting a Rex terminal's shell/child/foreground PID.
+    public static func resolveRexLocations(
+        processes: [RunningProcess],
+        terminalPIDs: [(terminal: RexAgents.Terminal, pids: [Int32])]
+    ) -> [Int32: RexAgents.Terminal] {
+        guard !terminalPIDs.isEmpty else { return [:] }
+        var seedMap: [Int32: RexAgents.Terminal] = [:]
+        for entry in terminalPIDs {
+            for pid in entry.pids where pid > 1 {
+                seedMap[pid] = entry.terminal
+            }
+        }
+        guard !seedMap.isEmpty else { return [:] }
+        var parentOf: [Int32: Int32] = [:]
+        parentOf.reserveCapacity(processes.count)
+        for p in processes { parentOf[p.pid] = p.ppid }
+
+        var resolved: [Int32: RexAgents.Terminal] = [:]
+        for p in processes {
+            var cursor = p.pid
+            var hops = 0
+            while cursor > 1 && hops < 32 {
+                if let terminal = seedMap[cursor] {
+                    resolved[p.pid] = terminal
+                    break
+                }
+                guard let parent = parentOf[cursor], parent != cursor else { break }
+                cursor = parent
+                hops += 1
+            }
+        }
+        return resolved
     }
 
     /// Parses ps -axww -o pid=,pcpu=,rss=,lstart=,comm= in the C locale.
