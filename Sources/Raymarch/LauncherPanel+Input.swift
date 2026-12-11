@@ -11,6 +11,8 @@ extension LauncherPanel {
             return event
         }
         let combo = KeyCombo(keyCode: event.keyCode, modifiers: Modifiers(event.modifierFlags))
+        let isCtrlG = combo.keyCode == KeyCombo.keyCodes["g"] && combo.modifiers == .control
+        if !isCtrlG { pendingCtrlGAt = nil }
         let k = config.keybinds
         switch overlay {
         case .actions:
@@ -18,6 +20,7 @@ extension LauncherPanel {
             let search = config.appearance.actionsSearch
             // The actions key closes the menu before anything else, clear with the same key or not.
             if k.actions.contains(combo) { overlay = .none; refresh() }
+            else if handleJumpKey(combo, inActions: entries.count) {}
             else if k.next.contains(combo) { menuSelected = (menuSelected + 1) % max(1, entries.count); refresh() }
             else if k.previous.contains(combo) { menuSelected = (menuSelected - 1 + entries.count) % max(1, entries.count); refresh() }
             else if k.launch.contains(combo), menuSelected < entries.count {
@@ -71,6 +74,7 @@ extension LauncherPanel {
         else if k.scrollUp.contains(combo) { if !scrollTerminalPage(1) { scrollThird(-1) } }
         else if k.scrollDown.contains(combo) { if !scrollTerminalPage(-1) { scrollThird(1) } }
         else if handleGridKey(combo) {}
+        else if handleJumpKey(combo, inActions: nil) {}
         else if handleExpandCollapseKey(combo) {}
         else if k.next.contains(combo) { move(1) }
         else if k.previous.contains(combo) { move(-1) }
@@ -100,6 +104,49 @@ extension LauncherPanel {
         KeyCombo.keyCodes["left"]!: .left, KeyCombo.keyCodes["right"]!: .right,
         KeyCombo.keyCodes["up"]!: .up, KeyCombo.keyCodes["down"]!: .down,
     ]
+
+    /// Vim-style `Ctrl+Shift+G` (jump to bottom) and `Ctrl+g` `Ctrl+g` (jump to top).
+    private func handleJumpKey(_ combo: KeyCombo, inActions actionsCount: Int?) -> Bool {
+        guard combo.keyCode == KeyCombo.keyCodes["g"] else { return false }
+        if combo.modifiers == [.control, .shift] {
+            pendingCtrlGAt = nil
+            if let count = actionsCount {
+                if count > 0 { menuSelected = count - 1; refresh() }
+            } else {
+                jumpToEnd()
+            }
+            return true
+        }
+        if combo.modifiers == .control {
+            let now = Date()
+            if let prev = pendingCtrlGAt, now.timeIntervalSince(prev) <= 0.6 {
+                pendingCtrlGAt = nil
+                if let count = actionsCount {
+                    if count > 0 { menuSelected = 0; refresh() }
+                } else {
+                    jumpToStart()
+                }
+            } else {
+                pendingCtrlGAt = now
+            }
+            return true
+        }
+        return false
+    }
+
+    private func jumpToStart() {
+        guard let next = PanelSelection.top(resultCount: results.count) else { return }
+        selected = next.selected
+        offset = next.offset
+        refresh()
+    }
+
+    private func jumpToEnd() {
+        guard let next = PanelSelection.bottom(resultCount: results.count, visibleRows: gridLayout?.capacity ?? rows.count) else { return }
+        selected = next.selected
+        offset = next.offset
+        refresh()
+    }
 
     private func handleExpandCollapseKey(_ combo: KeyCombo) -> Bool {
         guard selected < results.count else { return false }

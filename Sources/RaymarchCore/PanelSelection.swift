@@ -24,6 +24,18 @@ public struct PanelSelection: Equatable {
         return Self(selected: selected, offset: Self.reveal(selected, from: offset, visibleRows: visibleRows))
     }
 
+    /// Jumps to the first row at the top of the list.
+    public static func top(resultCount: Int) -> Self? {
+        guard resultCount > 0 else { return nil }
+        return Self(selected: 0, offset: 0)
+    }
+
+    /// Jumps to the last row at the bottom of the list, revealing the final page.
+    public static func bottom(resultCount: Int, visibleRows: Int) -> Self? {
+        guard resultCount > 0 else { return nil }
+        return Self(selected: resultCount - 1, offset: max(0, resultCount - max(1, visibleRows)))
+    }
+
     /// Scrolls the viewport, moving the selection only when it would leave the viewport.
     public func scrolling(by step: Int, resultCount: Int, visibleRows: Int) -> Self? {
         let next = clampedOffset(after: step, resultCount: resultCount, visibleRows: visibleRows)

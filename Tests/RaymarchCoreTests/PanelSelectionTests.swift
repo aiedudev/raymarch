@@ -43,4 +43,12 @@ import Testing
         #expect(firstWindow.scrolling(by: -1, resultCount: 12, visibleRows: 4) == nil)
         #expect(firstWindow.scrolling(by: 1, resultCount: 4, visibleRows: 5) == nil)
     }
+
+    @Test func jumpsToTopAndBottom() {
+        #expect(PanelSelection.top(resultCount: 0) == nil)
+        #expect(PanelSelection.bottom(resultCount: 0, visibleRows: 5) == nil)
+        #expect(PanelSelection.top(resultCount: 20) == PanelSelection(selected: 0, offset: 0))
+        #expect(PanelSelection.bottom(resultCount: 20, visibleRows: 6) == PanelSelection(selected: 19, offset: 14))
+        #expect(PanelSelection.bottom(resultCount: 3, visibleRows: 6) == PanelSelection(selected: 2, offset: 0))
+    }
 }

@@ -174,6 +174,8 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
     var menuSelected = 0
+    /// Timestamp of the first `Ctrl+G` press when awaiting a second `Ctrl+G` (`Ctrl+gg` → jump to top).
+    var pendingCtrlGAt: Date? = nil
     /// The search field of the actions menu (appearance.actions_search) and its text.
     let menuField = NSTextField()
     let menuFieldLine = NSView()
