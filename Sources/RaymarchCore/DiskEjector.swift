@@ -74,6 +74,14 @@ public enum DiskEjector {
         return result
     }
 
+    /// Human-readable category label for a mounted ejectable volume.
+    public static func kindLabel(for volume: MountedVolume) -> String {
+        if !volume.isLocal { return "Network Volume" }
+        if !volume.isInternal { return "External Drive" }
+        if volume.isRemovable { return "Removable" }
+        return "Disk Image"
+    }
+
     /// Returns volumes safe and appropriate to eject: external drives, removable media,
     /// mounted disk images (DMGs), and network shares under `/Volumes/`.
     /// Always skips the root filesystem and non-ejectable internal system volumes.

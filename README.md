@@ -13,7 +13,7 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 - **Timed, lid-closed, & lock-screen Caffeinate:** Extends `macos:caffeinate` with presets, custom duration input, a live menu bar countdown, a lid-closed awake toggle, and `macos:caffeinate_lock` (system-only awake + native macOS Lock Screen with 15% battery floor auto-stop).
 - **Saved Screenshots & Gallery (`screenshot:gallery`):** Saves `screenshot:screen` and `screenshot:area` to `extensions.screenshot.save_path` (`~/Pictures/Screenshots` by default) while keeping them in the clipboard and `clipboard:history`. Includes an in-panel gallery with live previews, cached background **on-device Apple Vision OCR** text search (no model/server required, tolerant of sans-serif `I`/`l` OCR quirks), live OCR text snippets in the detail pane, `Copy Text (OCR)`, and reliable crosshair (`+`) cursor handling during region selection.
 - **Multi-agent `ai:self_modify` (`ai:pick_agent`):** Choose per-task or default coding agents (`agy` / Antigravity, `claude`, `codex`, `pi`, `gemini`, `opencode`) with per-CLI flag mapping.
-- **Raycast-style Kill Process (`macos:kill`) & Eject All Disks (`macos:eject_all_disks`):** Instant process killer with real app icons, CPU/memory sorting, Kill All Instances, Copy PID/Name/Path, and automatic dismissal back to root; plus one-shot `macos:eject_all_disks` to safely unmount/eject external drives, SD cards, DMGs, and network shares with a notification summary.
+- **Raycast-style Kill Process (`macos:kill`) & Disk Ejector (`macos:eject`):** Instant process killer with real app icons, CPU/memory sorting, Kill All Instances, Copy PID/Name/Path, and automatic dismissal back to root; plus interactive `macos:eject` to pick and eject individual drives or **Eject All Disks** with live progress, `lsof` blocker detection, and `Force Kill All Blockers & Eject`.
 - **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
 
 ### Fork Commands
@@ -28,7 +28,7 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 | `screenshot:gallery` | browse saved screenshots in `save_path` with thumbnails, live preview, and cached on-device Apple Vision OCR text search; Enter / `⌘C` copies image back to clipboard, `⌘↩` opens in Preview, `⌘K` runs `Copy Text (OCR)`, `Reveal in Finder`, or `Move to Trash` |
 | `ai:pick_agent` | sets the default coding agent (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) for `ai:self_modify` (also selectable per-task) |
 | `macos:kill` | Raycast-style Kill Process: real app icons, instant `SIGKILL` on Enter (dismisses to root so ⌘Space reopens clean), `⌘C` copies PID, `⌘K` for Terminate / Kill All / Copy Name & Path / Sort by CPU or Memory |
-| `macos:eject_all_disks` | safely unmounts and ejects all external drives, USB disks, SD cards, mounted DMGs, and network shares under `/Volumes/` (skips root & internal system volumes) with a macOS notification summary |
+| `macos:eject` | interactive disk ejector: select any mounted external drive, SD card, DMG, or network share to eject individually, or choose **Eject All Disks** at the top; shows live progress, `lsof` blocking processes, and `Force Kill All Blockers & Eject` / `Force Eject` |
 
 **Snippets placeholders:** `{date}`, `{date format="yyyy-MM-dd"}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`.
 

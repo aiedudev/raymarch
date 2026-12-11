@@ -206,7 +206,7 @@ extension Config {
     "macos:restart" = "restart"
     "macos:shut_down" = "power"
     "macos:empty_trash" = "trash"
-    "macos:eject_all_disks" = "eject"
+    "macos:eject" = "eject"
     "macos:caffeinate" = "cup.and.saucer"
     "macos:caffeinate_for" = "timer"
     "macos:caffeinate_lock" = "lock"

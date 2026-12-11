@@ -3,12 +3,13 @@ import Darwin
 import RaymarchCore
 import UserNotifications
 
-/// Ejects all mounted external drives, removable media, disk images, and network volumes
-/// with live in-panel progress, per-disk timeouts, `lsof` blocker detection, and retry/force-eject actions.
+/// Interactive disk ejector: lists mounted external drives, removable media, disk images, and
+/// network volumes so you can eject an individual drive or "Eject All Disks", with live progress,
+/// 10s timeouts, `lsof` blocker detection, and one-shot force-kill/force-eject actions.
 @MainActor
 final class DiskEjectorController {
     enum DiskState {
-        case pending
+        case ready
         case ejecting
         case ejected
         case failed(reason: String, blockers: [DiskBlocker])
@@ -28,22 +29,26 @@ final class DiskEjectorController {
         self.host = host
     }
 
-    func start() {
+    /// Opens the disk picker listing mounted ejectable volumes (without ejecting yet).
+    /// If `query` is `"all"`, immediately starts ejecting all mounted drives.
+    func open(query: String = "") {
         runTask?.cancel()
+        isRunning = false
         let volumes = Self.mountedVolumes()
         let targets = DiskEjector.ejectableVolumes(from: volumes)
-        rows = targets.map { DiskRow(volume: $0, state: .pending) }
-        isRunning = !targets.isEmpty
-        host.present(mode, "")
-
-        guard !targets.isEmpty else {
-            Task.detached(priority: .utility) {
-                let msg = DiskEjector.summary(ejected: [], failed: [])
-                await Self.notify(title: msg.title, body: msg.body)
-            }
-            return
+        rows = targets.map { DiskRow(volume: $0, state: .ready) }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased() == "all", !rows.isEmpty {
+            host.present(mode, "")
+            startEjectAll()
+        } else {
+            host.present(mode, trimmed)
         }
+    }
 
+    private func startEjectAll() {
+        guard !isRunning, !rows.isEmpty else { return }
+        runTask?.cancel()
         runTask = Task { [weak self] in
             guard let self else { return }
             await self.ejectAllRows()
@@ -62,19 +67,17 @@ final class DiskEjectorController {
 
         isRunning = false
         host.refresh("eject-disks")
+        postSummaryNotification()
+    }
 
-        let ejected = rows.compactMap { row -> String? in
-            if case .ejected = row.state { return row.volume.name }
-            return nil
-        }
-        let failed = rows.compactMap { row -> (name: String, error: String)? in
-            if case .failed(let reason, _) = row.state { return (row.volume.name, reason) }
-            return nil
-        }
-        let msg = DiskEjector.summary(ejected: ejected, failed: failed)
-        NSLog("raymarch: eject_all_disks: \(msg.title) — \(msg.body)")
-        Task.detached(priority: .utility) {
-            await Self.notify(title: msg.title, body: msg.body)
+    private func ejectSingle(at index: Int, force: Bool) {
+        guard !isRunning, rows.indices.contains(index) else { return }
+        isRunning = true
+        runTask = Task { [weak self] in
+            guard let self else { return }
+            await self.ejectRow(at: index, force: force)
+            self.isRunning = false
+            self.host.refresh("eject-disks")
         }
     }
 
@@ -100,17 +103,6 @@ final class DiskEjectorController {
             rows[index].state = .failed(reason: reason, blockers: blockers)
         }
         host.refresh("eject-disks")
-    }
-
-    private func retrySingle(at index: Int, force: Bool) {
-        guard !isRunning, rows.indices.contains(index) else { return }
-        isRunning = true
-        runTask = Task { [weak self] in
-            guard let self else { return }
-            await self.ejectRow(at: index, force: force)
-            self.isRunning = false
-            self.host.refresh("eject-disks")
-        }
     }
 
     private func killBlocker(_ blocker: DiskBlocker, signal: Int32, diskIndex: Int) {
@@ -150,8 +142,24 @@ final class DiskEjectorController {
         }
     }
 
+    private func postSummaryNotification() {
+        let ejected = rows.compactMap { row -> String? in
+            if case .ejected = row.state { return row.volume.name }
+            return nil
+        }
+        let failed = rows.compactMap { row -> (name: String, error: String)? in
+            if case .failed(let reason, _) = row.state { return (row.volume.name, reason) }
+            return nil
+        }
+        let msg = DiskEjector.summary(ejected: ejected, failed: failed)
+        NSLog("raymarch: eject: \(msg.title) — \(msg.body)")
+        Task.detached(priority: .utility) {
+            await Self.notify(title: msg.title, body: msg.body)
+        }
+    }
+
     private var mode: PanelMode {
-        PanelMode(name: "eject-disks", placeholder: "ejecting disks — filter by disk or blocking process") { [unowned self] q in
+        PanelMode(name: "eject-disks", placeholder: "select a disk to eject, or choose Eject All Disks") { [unowned self] q in
             let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if rows.isEmpty {
                 return PanelResults([PanelItem(
@@ -165,28 +173,54 @@ final class DiskEjectorController {
 
             var items: [PanelItem] = []
 
-            // Summary header when done or in progress
-            let ejectedCount = rows.filter { if case .ejected = $0.state { return true }; return false }.count
-            let failedCount = rows.filter { if case .failed = $0.state { return true }; return false }.count
-            if trimmed.isEmpty {
-                if isRunning {
+            let remainingCount = rows.filter {
+                if case .ejected = $0.state { return false }
+                return true
+            }.count
+            let ejectedCount = rows.count - remainingCount
+            let failedCount = rows.filter {
+                if case .failed = $0.state { return true }
+                return false
+            }.count
+
+            let matchesAllAction = trimmed.isEmpty || "eject all disks".contains(trimmed)
+            if isRunning {
+                if trimmed.isEmpty {
                     items.append(PanelItem(
-                        title: "Ejecting \(rows.count) \(rows.count == 1 ? "disk" : "disks")…",
+                        title: "Ejecting disks…",
                         iconPath: nil,
                         kind: ItemKind(label: "\(ejectedCount)/\(rows.count) done", standalone: true),
                         keepsOpen: true,
                         busy: true
                     ) {})
-                } else if failedCount > 0 {
+                }
+            } else if remainingCount == 0 {
+                if trimmed.isEmpty {
                     items.append(PanelItem(
-                        title: "Retry Failed Disks (\(failedCount))",
+                        title: ejectedCount == 1 ? "Ejected 1 disk" : "Ejected all \(ejectedCount) disks",
                         iconPath: nil,
-                        symbol: "arrow.clockwise",
-                        kind: ItemKind(label: "Enter to retry", standalone: true),
-                        keepsOpen: true
+                        symbol: "checkmark.circle.fill",
+                        kind: ItemKind(label: "Safe to unplug", standalone: true),
+                        keepsOpen: false
+                    ) {})
+                }
+            } else {
+                if matchesAllAction {
+                    let title = failedCount > 0 && remainingCount == failedCount
+                        ? "Retry Failed Disks (\(failedCount))"
+                        : (remainingCount == 1 ? "Eject All Disks (1)" : "Eject All Disks (\(remainingCount))")
+                    items.append(PanelItem(
+                        title: title,
+                        iconPath: nil,
+                        symbol: failedCount > 0 && remainingCount == failedCount ? "arrow.clockwise" : "eject.fill",
+                        kind: ItemKind(label: "All mounted", standalone: true),
+                        keepsOpen: true,
+                        launchTitle: "Eject All"
                     ) { [unowned self] in
-                        runTask = Task { [weak self] in await self?.ejectAllRows() }
+                        startEjectAll()
                     })
+                }
+                if failedCount > 0 && trimmed.isEmpty {
                     let allBlockers = rows.flatMap { row -> [DiskBlocker] in
                         if case .failed(_, let blockers) = row.state { return blockers }
                         return []
@@ -203,31 +237,33 @@ final class DiskEjectorController {
                             forceKillAllBlockers(allBlockers, thenRetryDisk: nil)
                         })
                     }
-                } else {
-                    items.append(PanelItem(
-                        title: ejectedCount == 1 ? "Ejected 1 disk" : "Ejected all \(ejectedCount) disks",
-                        iconPath: nil,
-                        symbol: "checkmark.circle.fill",
-                        kind: ItemKind(label: "Safe to unplug", standalone: true),
-                        keepsOpen: false
-                    ) {})
                 }
             }
 
             for (i, row) in rows.enumerated() {
                 let vol = row.volume
-                let matchesDisk = trimmed.isEmpty || vol.name.lowercased().contains(trimmed)
+                let kindLabel = DiskEjector.kindLabel(for: vol)
+                let matchesDisk = trimmed.isEmpty
+                    || vol.name.lowercased().contains(trimmed)
+                    || kindLabel.lowercased().contains(trimmed)
 
                 switch row.state {
-                case .pending:
+                case .ready:
                     if matchesDisk {
                         items.append(PanelItem(
                             title: vol.name,
-                            iconPath: nil,
+                            iconPath: vol.url.path,
                             symbol: "externaldrive",
-                            kind: ItemKind(label: "Waiting…", standalone: true),
-                            keepsOpen: true
-                        ) {})
+                            kind: ItemKind(label: kindLabel, standalone: true),
+                            keepsOpen: true,
+                            launchTitle: "Eject",
+                            extraActions: [
+                                ("Force Eject \(vol.name)", [], { [unowned self] in ejectSingle(at: i, force: true) }),
+                                ("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([vol.url]) }),
+                            ]
+                        ) { [unowned self] in
+                            ejectSingle(at: i, force: false)
+                        })
                     }
                 case .ejecting:
                     if matchesDisk {
@@ -263,7 +299,7 @@ final class DiskEjectorController {
                                 forceKillAllBlockers(blockers, thenRetryDisk: i)
                             }))
                         }
-                        diskExtra.append(("Force Eject \(vol.name)", [], { [unowned self] in retrySingle(at: i, force: true) }))
+                        diskExtra.append(("Force Eject \(vol.name)", [], { [unowned self] in ejectSingle(at: i, force: true) }))
                         diskExtra.append(("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([vol.url]) }))
                         items.append(PanelItem(
                             title: "\(vol.name) — could not eject",
@@ -274,7 +310,7 @@ final class DiskEjectorController {
                             launchTitle: "Retry Eject",
                             extraActions: diskExtra
                         ) { [unowned self] in
-                            retrySingle(at: i, force: false)
+                            ejectSingle(at: i, force: false)
                         })
 
                         if blockers.count > 1 && matchesDisk {
@@ -297,7 +333,7 @@ final class DiskEjectorController {
                                 kind: ItemKind(label: "⌘K → Force Eject", standalone: true),
                                 keepsOpen: true
                             ) { [unowned self] in
-                                retrySingle(at: i, force: true)
+                                ejectSingle(at: i, force: true)
                             })
                         }
 

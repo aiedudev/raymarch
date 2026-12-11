@@ -23,6 +23,7 @@ import Testing
 
         let selected = DiskEjector.ejectableVolumes(from: volumes)
         #expect(selected.map(\.name) == ["SamsungT7", "EOS_DIGITAL", "RaymarchInstaller", "NAS"])
+        #expect(selected.map(DiskEjector.kindLabel(for:)) == ["External Drive", "Removable", "Disk Image", "Network Volume"])
     }
 
     @Test func formatsSummariesForEmptySuccessPartialAndFailure() {
