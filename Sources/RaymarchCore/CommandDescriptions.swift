@@ -12,7 +12,6 @@ public enum CommandDescriptions {
         "pick_color": "Pick a color from anywhere on the screen with an eyedropper and copy its hex code",
         "color_history": "Show the colors picked before; color palette history",
         "macos:sleep": "Put the Mac to sleep now; suspend the computer",
-        "macos:lock": "Lock the Mac screen immediately; require password or Touch ID",
         "macos:restart": "Restart the Mac; reboot the computer",
         "macos:shut_down": "Shut down the Mac; power off the computer, turn it off",
         "macos:empty_trash": "Empty the Trash; delete the files in the bin for good and free disk space",

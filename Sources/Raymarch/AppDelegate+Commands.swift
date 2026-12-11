@@ -39,7 +39,6 @@ extension AppDelegate {
                 toggle(colorMode, named: "colors")
             },
             Command(id: "macos:sleep", title: "macos:sleep") { Power.sleep() },
-            Command(id: "macos:lock", title: "macos:lock") { Power.lockScreen() },
             Command(id: "macos:restart", title: "macos:restart") { Power.restart() },
             Command(id: "macos:shut_down", title: "macos:shut_down") { Power.shutDown() },
             Command(id: "macos:empty_trash", title: "macos:empty_trash") { Trash.empty() },

@@ -203,7 +203,6 @@ extension Config {
     color_history = "paintpalette"
     # Extension commands, and the macos: ones, are named "<name>:<command>", quoted as keys.
     "macos:sleep" = "moon"
-    "macos:lock" = "lock"
     "macos:restart" = "restart"
     "macos:shut_down" = "power"
     "macos:empty_trash" = "trash"
