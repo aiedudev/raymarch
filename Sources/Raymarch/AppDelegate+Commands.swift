@@ -42,7 +42,9 @@ extension AppDelegate {
             Command(id: "macos:restart", title: "macos:restart") { Power.restart() },
             Command(id: "macos:shut_down", title: "macos:shut_down") { Power.shutDown() },
             Command(id: "macos:empty_trash", title: "macos:empty_trash") { Trash.empty() },
-            Command(id: "macos:eject_all_disks", title: "macos:eject_all_disks") { Disks.ejectAll() },
+            Command(id: "macos:eject_all_disks", title: "macos:eject_all_disks", keepsOpen: true) { [unowned self] in
+                diskEjector.start()
+            },
             Command(id: "macos:caffeinate", title: "macos:caffeinate", keepsOpen: true,
                     stateSymbol: { (Caffeinate.isOn || Caffeinate.sleepDisabledByUs) ? "cup.and.heat.waves.fill" : nil },
                     stateTitle: { (Caffeinate.isOn || Caffeinate.sleepDisabledByUs) ? "macos:decaffeinate" : nil }) {

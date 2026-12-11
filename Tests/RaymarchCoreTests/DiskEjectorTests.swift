@@ -45,4 +45,29 @@ import Testing
         #expect(failedOnly.title == "Failed to Eject Disk")
         #expect(failedOnly.body == "Backup — Disk in use")
     }
+
+    @Test func parsesAndDeduplicatesLsofBlockers() {
+        let sample = """
+        p632
+        cFinder
+        f14
+        n/Volumes/SamsungT7/Photos
+        f15
+        n/Volumes/SamsungT7/Other
+        p18655
+        czsh
+        fcwd
+        n/Volumes/SamsungT7
+        p632
+        cFinder
+        f20
+        n/Volumes/SamsungT7/Dup
+        """
+        let blockers = DiskEjector.parseLsofBlockers(sample)
+        #expect(blockers == [
+            DiskBlocker(pid: 632, command: "Finder", path: "/Volumes/SamsungT7/Photos"),
+            DiskBlocker(pid: 18655, command: "zsh", path: "/Volumes/SamsungT7"),
+        ])
+        #expect(DiskEjector.parseLsofBlockers("").isEmpty)
+    }
 }

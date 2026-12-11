@@ -1,43 +1,365 @@
 import AppKit
+import Darwin
 import RaymarchCore
 import UserNotifications
 
-/// Ejects all mounted external drives, removable media, disk images, and network volumes.
-enum Disks {
-    static func ejectAll() {
-        Task.detached(priority: .userInitiated) {
-            let volumes = mountedVolumes()
-            let targets = DiskEjector.ejectableVolumes(from: volumes)
-            var ejected: [String] = []
-            var failed: [(name: String, error: String)] = []
+/// Ejects all mounted external drives, removable media, disk images, and network volumes
+/// with live in-panel progress, per-disk timeouts, `lsof` blocker detection, and retry/force-eject actions.
+@MainActor
+final class DiskEjectorController {
+    enum DiskState {
+        case pending
+        case ejecting
+        case ejected
+        case failed(reason: String, blockers: [DiskBlocker])
+    }
 
-            for vol in targets {
-                // A sibling partition on the same physical disk may already have been unmounted.
-                guard FileManager.default.fileExists(atPath: vol.url.path) else {
-                    ejected.append(vol.name)
-                    continue
+    struct DiskRow {
+        let volume: MountedVolume
+        var state: DiskState
+    }
+
+    private let host: ExtensionHost
+    private var rows: [DiskRow] = []
+    private var isRunning = false
+    private var runTask: Task<Void, Never>?
+
+    init(host: ExtensionHost) {
+        self.host = host
+    }
+
+    func start() {
+        runTask?.cancel()
+        let volumes = Self.mountedVolumes()
+        let targets = DiskEjector.ejectableVolumes(from: volumes)
+        rows = targets.map { DiskRow(volume: $0, state: .pending) }
+        isRunning = !targets.isEmpty
+        host.present(mode, "")
+
+        guard !targets.isEmpty else {
+            Task.detached(priority: .utility) {
+                let msg = DiskEjector.summary(ejected: [], failed: [])
+                await Self.notify(title: msg.title, body: msg.body)
+            }
+            return
+        }
+
+        runTask = Task { [weak self] in
+            guard let self else { return }
+            await self.ejectAllRows()
+        }
+    }
+
+    private func ejectAllRows() async {
+        isRunning = true
+        host.refresh("eject-disks")
+
+        for i in rows.indices {
+            if Task.isCancelled { return }
+            if case .ejected = rows[i].state { continue }
+            await ejectRow(at: i, force: false)
+        }
+
+        isRunning = false
+        host.refresh("eject-disks")
+
+        let ejected = rows.compactMap { row -> String? in
+            if case .ejected = row.state { return row.volume.name }
+            return nil
+        }
+        let failed = rows.compactMap { row -> (name: String, error: String)? in
+            if case .failed(let reason, _) = row.state { return (row.volume.name, reason) }
+            return nil
+        }
+        let msg = DiskEjector.summary(ejected: ejected, failed: failed)
+        NSLog("raymarch: eject_all_disks: \(msg.title) — \(msg.body)")
+        Task.detached(priority: .utility) {
+            await Self.notify(title: msg.title, body: msg.body)
+        }
+    }
+
+    private func ejectRow(at index: Int, force: Bool) async {
+        guard rows.indices.contains(index) else { return }
+        let vol = rows[index].volume
+        rows[index].state = .ejecting
+        host.refresh("eject-disks")
+
+        let outcome = await Task.detached(priority: .userInitiated) {
+            Self.ejectVolume(vol, force: force)
+        }.value
+
+        guard rows.indices.contains(index) else { return }
+        switch outcome {
+        case .success:
+            rows[index].state = .ejected
+        case .failure(let reason):
+            let blockers = await Task.detached(priority: .userInitiated) {
+                Self.findBlockers(for: vol.url.path)
+            }.value
+            guard rows.indices.contains(index) else { return }
+            rows[index].state = .failed(reason: reason, blockers: blockers)
+        }
+        host.refresh("eject-disks")
+    }
+
+    private func retrySingle(at index: Int, force: Bool) {
+        guard !isRunning, rows.indices.contains(index) else { return }
+        isRunning = true
+        runTask = Task { [weak self] in
+            guard let self else { return }
+            await self.ejectRow(at: index, force: force)
+            self.isRunning = false
+            self.host.refresh("eject-disks")
+        }
+    }
+
+    private func killBlocker(_ blocker: DiskBlocker, signal: Int32, diskIndex: Int) {
+        _ = Darwin.kill(blocker.pid, signal)
+        guard !isRunning else { return }
+        isRunning = true
+        runTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self else { return }
+            await self.ejectRow(at: diskIndex, force: false)
+            self.isRunning = false
+            self.host.refresh("eject-disks")
+        }
+    }
+
+    private var mode: PanelMode {
+        PanelMode(name: "eject-disks", placeholder: "ejecting disks — filter by disk or blocking process") { [unowned self] q in
+            let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if rows.isEmpty {
+                return PanelResults([PanelItem(
+                    title: "No ejectable disks found",
+                    iconPath: nil,
+                    symbol: "eject",
+                    kind: ItemKind(label: "Nothing mounted", standalone: true),
+                    keepsOpen: true
+                ) {}])
+            }
+
+            var items: [PanelItem] = []
+
+            // Summary header when done or in progress
+            let ejectedCount = rows.filter { if case .ejected = $0.state { return true }; return false }.count
+            let failedCount = rows.filter { if case .failed = $0.state { return true }; return false }.count
+            if trimmed.isEmpty {
+                if isRunning {
+                    items.append(PanelItem(
+                        title: "Ejecting \(rows.count) \(rows.count == 1 ? "disk" : "disks")…",
+                        iconPath: nil,
+                        kind: ItemKind(label: "\(ejectedCount)/\(rows.count) done", standalone: true),
+                        keepsOpen: true,
+                        busy: true
+                    ) {})
+                } else if failedCount > 0 {
+                    items.append(PanelItem(
+                        title: "Retry Failed Disks (\(failedCount))",
+                        iconPath: nil,
+                        symbol: "arrow.clockwise",
+                        kind: ItemKind(label: "Enter to retry", standalone: true),
+                        keepsOpen: true
+                    ) { [unowned self] in
+                        runTask = Task { [weak self] in await self?.ejectAllRows() }
+                    })
+                } else {
+                    items.append(PanelItem(
+                        title: ejectedCount == 1 ? "Ejected 1 disk" : "Ejected all \(ejectedCount) disks",
+                        iconPath: nil,
+                        symbol: "checkmark.circle.fill",
+                        kind: ItemKind(label: "Safe to unplug", standalone: true),
+                        keepsOpen: false
+                    ) {})
                 }
-                do {
-                    try NSWorkspace.shared.unmountAndEjectDevice(at: vol.url)
-                    ejected.append(vol.name)
-                } catch {
-                    // Check if it unmounted anyway before reporting failure.
-                    if !FileManager.default.fileExists(atPath: vol.url.path) {
-                        ejected.append(vol.name)
-                    } else {
-                        NSLog("raymarch: failed to eject \(vol.name): \(error.localizedDescription)")
-                        failed.append((vol.name, error.localizedDescription))
+            }
+
+            for (i, row) in rows.enumerated() {
+                let vol = row.volume
+                let matchesDisk = trimmed.isEmpty || vol.name.lowercased().contains(trimmed)
+
+                switch row.state {
+                case .pending:
+                    if matchesDisk {
+                        items.append(PanelItem(
+                            title: vol.name,
+                            iconPath: nil,
+                            symbol: "externaldrive",
+                            kind: ItemKind(label: "Waiting…", standalone: true),
+                            keepsOpen: true
+                        ) {})
+                    }
+                case .ejecting:
+                    if matchesDisk {
+                        items.append(PanelItem(
+                            title: "Ejecting \(vol.name)…",
+                            iconPath: nil,
+                            kind: ItemKind(label: "Working", standalone: true),
+                            keepsOpen: true,
+                            busy: true
+                        ) {})
+                    }
+                case .ejected:
+                    if matchesDisk {
+                        items.append(PanelItem(
+                            title: vol.name,
+                            iconPath: nil,
+                            symbol: "checkmark.circle",
+                            kind: ItemKind(label: "Ejected", standalone: true),
+                            keepsOpen: true
+                        ) {})
+                    }
+                case .failed(let reason, let blockers):
+                    let matchingBlockers = trimmed.isEmpty ? blockers : blockers.filter {
+                        $0.command.lowercased().contains(trimmed)
+                            || String($0.pid).contains(trimmed)
+                            || ($0.path?.lowercased().contains(trimmed) ?? false)
+                    }
+                    if matchesDisk || !matchingBlockers.isEmpty {
+                        let shortReason = reason.count > 44 ? String(reason.prefix(43)) + "…" : reason
+                        items.append(PanelItem(
+                            title: "\(vol.name) — could not eject",
+                            iconPath: nil,
+                            symbol: "exclamationmark.triangle.fill",
+                            kind: ItemKind(label: shortReason, standalone: true),
+                            keepsOpen: true,
+                            launchTitle: "Retry Eject",
+                            extraActions: [
+                                ("Force Eject \(vol.name)", [], { [unowned self] in retrySingle(at: i, force: true) }),
+                                ("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([vol.url]) }),
+                            ]
+                        ) { [unowned self] in
+                            retrySingle(at: i, force: false)
+                        })
+
+                        if blockers.isEmpty && matchesDisk {
+                            items.append(PanelItem(
+                                title: "  No user processes found via lsof (may be Spotlight or system daemon)",
+                                iconPath: nil,
+                                symbol: "info.circle",
+                                kind: ItemKind(label: "⌘K → Force Eject", standalone: true),
+                                keepsOpen: true
+                            ) { [unowned self] in
+                                retrySingle(at: i, force: true)
+                            })
+                        }
+
+                        for blocker in matchingBlockers {
+                            let fileLabel = blocker.path.map { ($0 as NSString).lastPathComponent } ?? vol.name
+                            items.append(PanelItem(
+                                title: "  Blocked by \(blocker.command) (PID \(blocker.pid))",
+                                iconPath: nil,
+                                symbol: "hand.raised.fill",
+                                kind: ItemKind(label: fileLabel, standalone: true),
+                                keepsOpen: true,
+                                copy: ("Copy PID", {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(String(blocker.pid), forType: .string)
+                                }),
+                                launchTitle: "Terminate & Retry",
+                                forceKill: { [unowned self] in killBlocker(blocker, signal: SIGKILL, diskIndex: i) },
+                                extraActions: [
+                                    ("Force Kill (SIGKILL) & Retry", [], { [unowned self] in killBlocker(blocker, signal: SIGKILL, diskIndex: i) }),
+                                ]
+                            ) { [unowned self] in
+                                killBlocker(blocker, signal: SIGTERM, diskIndex: i)
+                            })
+                        }
                     }
                 }
             }
 
-            let msg = DiskEjector.summary(ejected: ejected, failed: failed)
-            NSLog("raymarch: eject_all_disks: \(msg.title) — \(msg.body)")
-            await notify(title: msg.title, body: msg.body)
+            return PanelResults(items)
+        } onClose: { [unowned self] in
+            host.root("")
         }
     }
 
-    private static func mountedVolumes() -> [MountedVolume] {
+    // MARK: - Subprocess Helpers (off-main)
+
+    private enum EjectOutcome: Sendable {
+        case success
+        case failure(String)
+    }
+
+    nonisolated private static func ejectVolume(_ vol: MountedVolume, force: Bool) -> EjectOutcome {
+        // A sibling partition on the same physical disk may already have been unmounted.
+        guard FileManager.default.fileExists(atPath: vol.url.path) else { return .success }
+
+        let executable: String
+        let args: [String]
+        if vol.isLocal {
+            executable = "/usr/sbin/diskutil"
+            args = force ? ["unmount", "force", vol.url.path] : ["eject", vol.url.path]
+        } else {
+            executable = "/sbin/umount"
+            args = force ? ["-f", vol.url.path] : [vol.url.path]
+        }
+
+        let res = runWithTimeout(executable: executable, arguments: args, timeoutSeconds: 10)
+        if res.exitCode == 0 || !FileManager.default.fileExists(atPath: vol.url.path) {
+            return .success
+        }
+        if res.timedOut {
+            return .failure("Timed out after 10s (disk busy)")
+        }
+        let msg = res.output
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .last(where: { !$0.isEmpty }) ?? "Disk is in use"
+        return .failure(msg)
+    }
+
+    nonisolated private static func findBlockers(for mountPath: String) -> [DiskBlocker] {
+        // `+f -- <mountPath>` matches by device ID without recursively walking the disk.
+        let res = runWithTimeout(executable: "/usr/sbin/lsof", arguments: ["-F", "pcn", "+f", "--", mountPath], timeoutSeconds: 3)
+        guard !res.output.isEmpty else { return [] }
+        return DiskEjector.parseLsofBlockers(res.output)
+    }
+
+    private struct CommandResult: Sendable {
+        let exitCode: Int32
+        let output: String
+        let timedOut: Bool
+    }
+
+    nonisolated private static func runWithTimeout(executable: String, arguments: [String], timeoutSeconds: TimeInterval) -> CommandResult {
+        let p = Process()
+        let pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: executable)
+        p.arguments = arguments
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = pipe
+        p.standardError = pipe
+
+        let sem = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in sem.signal() }
+        do {
+            try p.run()
+        } catch {
+            return CommandResult(exitCode: -1, output: error.localizedDescription, timedOut: false)
+        }
+
+        var outputData = Data()
+        let readGroup = DispatchGroup()
+        readGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+            readGroup.leave()
+        }
+
+        let timedOut = sem.wait(timeout: .now() + timeoutSeconds) == .timedOut
+        if timedOut {
+            p.terminate()
+            _ = sem.wait(timeout: .now() + 1.0)
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
+        _ = readGroup.wait(timeout: .now() + 1.0)
+        let text = String(decoding: outputData, as: UTF8.self)
+        return CommandResult(exitCode: timedOut ? -1 : p.terminationStatus, output: text, timedOut: timedOut)
+    }
+
+    nonisolated private static func mountedVolumes() -> [MountedVolume] {
         let keys: [URLResourceKey] = [
             .volumeNameKey,
             .volumeIsRootFileSystemKey,
@@ -67,7 +389,7 @@ enum Disks {
         }
     }
 
-    private static func notify(title: String, body: String) async {
+    nonisolated private static func notify(title: String, body: String) async {
         guard Bundle.main.bundlePath.hasSuffix(".app"), Bundle.main.bundleIdentifier != nil else { return }
         let center = UNUserNotificationCenter.current()
         guard (try? await center.requestAuthorization(options: [.alert, .provisional])) == true else { return }

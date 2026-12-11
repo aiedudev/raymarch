@@ -21,8 +21,59 @@ public struct MountedVolume: Equatable, Sendable {
     }
 }
 
-/// Pure volume-selection and notification-summary logic for `macos:eject_all_disks`.
+/// A process holding a file or working directory open on a volume that failed to eject.
+public struct DiskBlocker: Equatable, Sendable {
+    public let pid: Int32
+    public let command: String
+    public let path: String?
+
+    public init(pid: Int32, command: String, path: String?) {
+        self.pid = pid
+        self.command = command
+        self.path = path
+    }
+}
+
+/// Pure volume-selection, lsof parsing, and notification-summary logic for `macos:eject_all_disks`.
 public enum DiskEjector {
+    /// Parses machine-readable `lsof -F pcn` output into deduplicated processes (one entry per PID).
+    public static func parseLsofBlockers(_ output: String) -> [DiskBlocker] {
+        var result: [DiskBlocker] = []
+        var seenPIDs: Set<Int32> = []
+        var currentPID: Int32?
+        var currentCommand: String?
+        var currentPath: String?
+
+        func flush() {
+            guard let pid = currentPID, pid > 0, !seenPIDs.contains(pid) else { return }
+            let cmd = (currentCommand?.isEmpty == false ? currentCommand! : "PID \(pid)")
+            seenPIDs.insert(pid)
+            result.append(DiskBlocker(pid: pid, command: cmd, path: currentPath))
+        }
+
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            guard let tag = rawLine.first else { continue }
+            let value = String(rawLine.dropFirst())
+            switch tag {
+            case "p":
+                flush()
+                currentPID = Int32(value)
+                currentCommand = nil
+                currentPath = nil
+            case "c":
+                currentCommand = value
+            case "n":
+                if currentPath == nil && !value.isEmpty {
+                    currentPath = value
+                }
+            default:
+                break
+            }
+        }
+        flush()
+        return result
+    }
+
     /// Returns volumes safe and appropriate to eject: external drives, removable media,
     /// mounted disk images (DMGs), and network shares under `/Volumes/`.
     /// Always skips the root filesystem and non-ejectable internal system volumes.
