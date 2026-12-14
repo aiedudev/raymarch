@@ -95,12 +95,22 @@ final class Keycaps {
 
     /// Draws the caps with their top left corner at `origin`. The context's text matrix must be flipped.
     func draw(_ keys: [String], at origin: NSPoint, in ctx: CGContext) {
-        var x = origin.x
+        guard !keys.isEmpty else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setShouldAntialias(true)
+
+        // Snap the outer edge once. Cap widths and gaps are whole points, even at 2x.
+        let pixel = ctx.convertToDeviceSpace(origin)
+        let start = ctx.convertToUserSpace(CGPoint(x: pixel.x.rounded(), y: pixel.y.rounded()))
+        var x = start.x
+        let stroke: CGFloat = 1.5
         ctx.setStrokeColor(borderColor.cgColor)
-        ctx.setLineWidth(1)
+        ctx.setLineWidth(stroke)
         for k in keys {
             let c = cap(k)
-            let box = NSRect(x: x, y: origin.y, width: c.width, height: capHeight).insetBy(dx: 0.5, dy: 0.5)
+            let box = NSRect(x: x, y: start.y, width: c.width, height: capHeight)
+                .insetBy(dx: stroke / 2, dy: stroke / 2)
             ctx.addPath(CGPath(roundedRect: box, cornerWidth: 4, cornerHeight: 4, transform: nil))
             ctx.strokePath()
             if let image = c.image {

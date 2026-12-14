@@ -102,6 +102,8 @@ extension Config {
         public var toggleAgents: [KeyCombo]
         /// Show the selected item in the app it lives in, e.g. a coding agent in Rex or Herdr.
         public var openInApp: [KeyCombo]
+        /// In a list of on/off rows (raymarch:extensions): flip the selected one, like launch.
+        public var toggle: [KeyCombo]
         /// In an agent's terminal preview, close the agent's pane in the app it runs in (Rex).
         public var closeAgent: [KeyCombo]
         /// Save the selected web address, or remove a saved one; saved links show in the root search.

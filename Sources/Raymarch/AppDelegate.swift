@@ -131,7 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AirDropExtension(host: extensionHost), HerdrExtension(host: extensionHost), TranscribeExtension(host: extensionHost),
             SystemSettingsExtension(host: extensionHost), MenuBarExtension(host: extensionHost), WiFiExtension(host: extensionHost),
             BluetoothExtension(host: extensionHost),
-            SemanticExtension(host: extensionHost), AskExtension(host: extensionHost), DownloadsExtension(host: extensionHost), uninstaller,
+            SemanticExtension(host: extensionHost), AskExtension(host: extensionHost), DownloadsExtension(host: extensionHost),
+            SteamExtension(host: extensionHost), uninstaller,
         ]
         #if canImport(VaultKit)
         list.append(PasswordsExtension(host: extensionHost))
@@ -143,7 +144,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Kept by name for the Uninstall action of an app's row, and for --uninstall.
     lazy var uninstaller = UninstallExtension(host: extensionHost)
     /// Kept by name for --pick-icon.
-    lazy var raymarch = RaymarchExtension(host: extensionHost) { [unowned self] in reloadNow() }
+    lazy var raymarch: RaymarchExtension = {
+        let r = RaymarchExtension(host: extensionHost) { [unowned self] in reloadNow() }
+        r.extensionCommands = { [unowned self] id in
+            allExtensions.first { type(of: $0).id == id }?.qualifiedCommands.map(\.id) ?? []
+        }
+        return r
+    }()
     /// Kept by name for --bench and --clipboard.
     lazy var clipboard = ClipboardExtension(host: extensionHost)
     lazy var symbols = SymbolsExtension(host: extensionHost)

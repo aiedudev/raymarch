@@ -23,6 +23,8 @@ import Testing
         #expect(c.extensions["files"]?.enabled == true)
         #expect(try c.extensions["files"]?.strings("exclude") == ["Library", "node_modules"])
         #expect(try c.extensions["keepassxc"]?.int("clear_after") == 30)
+        #expect(try c.extensions["keepassxc"]?.bool("paste_other") == true)
+        #expect(try c.extensions["passwords"]?.bool("paste_other") == true)
         #expect(c.commandSymbols["keepassxc:search"] == "key")
         #expect(c.extensions["pdf"]?.enabled == false)
         #expect(try c.extensions["pdf"]?.string("app") == "Preview")

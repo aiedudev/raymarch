@@ -3,7 +3,7 @@ import RaymarchCore
 
 /// "Search Passwords": the entries of a KeePassXC database, read with keepassxc-cli. Choosing one
 /// copies its password (marked concealed, so clipboard history skips it), pastes it and clears it later.
-/// The copy keybind (⌘C) copies it and does not paste.
+/// The copy keybind (⌘C) copies it and does not paste. ⌘↩ (open_in_app) pastes the user name (paste_other).
 /// The master password lives in the keychain and reaches keepassxc-cli on stdin, never in its arguments.
 @MainActor
 final class KeePassXCExtension: LauncherExtension {
@@ -15,6 +15,7 @@ final class KeePassXCExtension: LauncherExtension {
     private let host: ExtensionHost
     private var database = "", keyFile = "", placeholder = ""
     private var paste = true
+    private var pasteOther = true
     private var clearAfter = 30.0
 
     private enum State {
@@ -36,6 +37,7 @@ final class KeePassXCExtension: LauncherExtension {
         database = db
         keyFile = try s.path("key_file")
         paste = try s.bool("paste")
+        pasteOther = try s.bool("paste_other")
         clearAfter = try s.double("clear_after")
         placeholder = try s.string("placeholder")
     }
@@ -80,6 +82,9 @@ final class KeePassXCExtension: LauncherExtension {
                     let entry = shown[i]
                     var item = PanelItem(title: entry, iconPath: nil, symbol: symbol, kind: .password) { [unowned self] in fill(entry, paste: paste) }
                     item.copy = ("Copy Password", { [unowned self] in fill(entry, paste: false) })
+                    if pasteOther {
+                        item.openInApp = (paste ? "Paste User Name" : "Copy User Name", { [unowned self] in fill(entry, paste: paste, attribute: "UserName") })
+                    }
                     return item
                 }
             }
@@ -146,13 +151,15 @@ final class KeePassXCExtension: LauncherExtension {
         }
     }
 
-    private func fill(_ entry: String, paste: Bool) {
+    private func fill(_ entry: String, paste: Bool, attribute: String = "Password") {
         guard let password = saved else { return }
         Task { [weak self] in
             guard let self else { return }
-            let r = await run("show", ["-s", "-a", "Password", database, entry], password: password)
+            let r = await run("show", ["-s", "-a", attribute, database, entry], password: password)
             guard r.code == 0 else { NSLog("raymarch: keepassxc: \(failure(r))"); return }
-            SecretClipboard.copy(KeePassXC.attribute(fromShow: r.stdout), clearAfter: clearAfter)
+            let text = KeePassXC.attribute(fromShow: r.stdout)
+            guard !text.isEmpty else { return }
+            SecretClipboard.copy(text, clearAfter: clearAfter)
             if paste { host.paste() }
         }
     }

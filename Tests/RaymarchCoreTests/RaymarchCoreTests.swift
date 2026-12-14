@@ -224,6 +224,16 @@ import Testing
 }
 
 @Suite struct DictionaryTextTests {
+    @Test func spellingSuggestions() {
+        let words = DictionaryText.suggestions(for: "dictionray", guesses: ["dictionary", "diction ray", "DICTIONRAY"],
+                                               completions: ["Dictionary", "dictionaries", "dictionary's", ""])
+        #expect(words == ["dictionary", "dictionaries"])
+        #expect(DictionaryText.suggestions(for: "serendip", guesses: [], completions: ["serendipity"]) == ["serendipity"])
+        #expect(DictionaryText.suggestions(for: "recieve", guesses: ["receive", "relieve"], completions: []) == ["receive", "relieve"])
+        let many = ["a", "b", "c", "d", "e", "f"]
+        #expect(DictionaryText.suggestions(for: "abc", guesses: many, completions: ["abcdef"]) == ["a", "b", "c", "d", "e", "abcdef"])
+    }
+
     let happy = "happy hap·py | ˈhapē | adjective (happier | ˈhapēər |) (, happiest | ˈhapēist |) 1 feeling or showing pleasure or contentment: Melissa came in looking happy | [with clause] : we're happy. • [attributive] used in greetings: happy birthday!. 2 (happy about) having a sense of confidence in or satisfaction with: I was never very happy about it. 3 [attributive] fortunate and convenient: he had the happy knack. PHRASES as happy as a clam extremely happy. ORIGIN Middle English: from the noun hap1 + -y1."
 
     @Test func definitions() {

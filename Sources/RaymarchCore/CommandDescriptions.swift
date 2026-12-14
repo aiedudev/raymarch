@@ -76,6 +76,7 @@ public enum CommandDescriptions {
         "raymarch:usage": "Show how often each command was run; statistics",
         "raymarch:settings": "Show and change the Raymarch settings; configuration, preferences",
         "raymarch:keybinds": "Show the keyboard shortcuts and hotkeys; key bindings",
+        "raymarch:extensions": "Turn extensions on or off; enable or disable plugins",
 
         "brew:install": "Install a package or app with Homebrew",
         "brew:uninstall": "Remove a package or app installed with Homebrew",
@@ -87,6 +88,7 @@ public enum CommandDescriptions {
         "screenshot:gallery": "View and browse saved screenshots in a gallery with live preview and OCR text search; copy old screenshots or their text back to the clipboard",
 
         "spotify:play_pause": "Play or pause the music in Spotify; toggle playback",
+        "steam:games": "Search and start the installed Steam games; play a game",
         "rex:agents": "Show the AI coding agents running in Rex terminals",
         "herdr:agents": "Show the AI coding agents running in Herdr terminals",
     ]

@@ -177,4 +177,6 @@ struct PanelMode {
     var customView: ((Config.Appearance, NSFont) -> NSView)? = nil
     /// Optional keyDown handler while `customView` is active; return true to consume the event.
     var handleKey: ((NSEvent) -> Bool)? = nil
+    /// Its rows are on/off switches: keybinds.toggle flips the selected one instead of typing.
+    var toggles = false
 }

@@ -121,6 +121,7 @@ extension Config {
     scroll_down = ["ctrl+d"]            # down a third of the rows on screen; in an agent's terminal, forward half of it
     toggle_agents = ["ctrl+a"]          # show or hide coding agents (rex, herdr) in the root search
     open_in_app = ["cmd+return"]        # show the selected agent in rex or herdr
+    toggle = ["space"]                  # in raymarch:extensions, turn the selected extension on or off (as Enter does)
     close_agent = ["cmd+w"]             # on an agent or in its terminal preview, close its pane in rex
     # On a typed web address: save it (Actions > Save Link). Saved links show in the root search when the
     # typed text matches them; on a saved link the key removes it. They are kept in
@@ -224,6 +225,7 @@ extension Config {
     "dictionary:reverse" = "text.magnifyingglass"
     "raymarch:settings" = "gearshape"
     "raymarch:keybinds" = "keyboard"
+    "raymarch:extensions" = "puzzlepiece.extension"
     "raymarch:usage" = "chart.bar"
     "raymarch:pick_icon" = "photo.on.rectangle"
     "ai:pick_agent" = "cpu"
@@ -252,6 +254,7 @@ extension Config {
     "passwords:lock" = "lock"
     "pdf:open" = "doc.richtext"
     "spotify:play_pause" = "playpause"
+    "steam:games" = "gamecontroller"
     "transcribe:record" = "mic"
     "transcribe:record_send" = "return"
     "transcribe:history" = "text.quote"
@@ -297,6 +300,7 @@ extension Config {
     enabled = true
     settings = true                      # list raymarch:settings
     keybinds = true                      # list raymarch:keybinds
+    extensions = true                    # list raymarch:extensions: every extension with its commands; Enter or space (keybinds.toggle) turns one on or off
     # ai:self_modify: type a change and a Claude Code agent makes it in Raymarch's source, in a
     # new Rex session; Rex starts a headless server if none is running. Agents need the rex extension
     # to show in the launcher. ai:close_self_modify ends the Rex sessions of all those agents.
@@ -338,6 +342,7 @@ extension Config {
     placeholder = "search snippets"
 
     # Dictionary: dictionary:search looks up what you type, or the selected word, in the macOS dictionaries.
+    # For a misspelling or partial word, Enter opens a suggested spelling with its definitions.
     # The list has the definitions, the synonyms and the origin, with the part of speech short at the right
     # ("adj."); the pane beside it has the whole text of the selected one, with its examples.
     # Names are as shown in Dictionary.app's settings; part of a name is enough.
@@ -465,13 +470,14 @@ extension Config {
     database = ""        # e.g. "~/Passwords.kdbx"
     key_file = ""        # empty = none
     paste = true         # paste into the frontmost app; false only copies (pasting needs Accessibility)
+    paste_other = true   # cmd+return (keybinds.open_in_app) on an entry pastes its user name
     clear_after = 30     # seconds until the copied password is cleared from the clipboard; 0 = never
     placeholder = "search passwords"
 
     # Passwords: Raymarch's own password manager. Entries are sealed on disk (ChaCha20-Poly1305) with a key
     # that the master password opens; the key is kept in the macOS keychain, so the master password is
     # asked for once on each device. passwords:search lists the entries; Enter pastes the password.
-    # passwords:username pastes the user name instead. passwords:add makes an entry with a random password.
+    # cmd+return pastes the user name. passwords:username pastes the user name instead, and cmd+return the password. passwords:add makes an entry with a random password.
     # passwords:import lists three sources: a KeePassXC database (needs keepassxc-cli), a Proton Pass
     # export (Settings › Export, no passphrase) and the CSV of Apple Passwords (File › Export All Passwords
     # to File). An import done twice, or on two devices, adds nothing twice. passwords:lock forgets the key
@@ -489,9 +495,11 @@ extension Config {
     enabled = false
     dir = ""             # where the vault is kept; empty = ~/Library/Application Support/raymarch-vault
     paste = true         # paste into the frontmost app; false only copies (pasting needs Accessibility)
+    paste_other = true   # cmd+return (keybinds.open_in_app) on an entry pastes the other field: the user name in passwords:search
     clear_after = 30     # seconds until the copied password is cleared from the clipboard; 0 = never
     sync = true          # sync with your other devices through Tailscale
     port = 47821         # TCP port of the sync, the same on every device
+    audit_plaintext = true  # passwords:audit shows the passwords in plain text, and asks for the master password each time it opens
     sync_interval = 300  # seconds between syncs; 0 = only when the vault is used
     browser = true       # answer the browser extension
     # true = the extension's list of logins, save bar and popup have the colors, font, border and corners
@@ -516,6 +524,15 @@ extension Config {
     # Spotify: spotify:play_pause toggles playback. The first use asks for Automation permission.
     [extensions.spotify]
     enabled = false
+
+    # Steam: steam:games lists the games installed in Steam's libraries (path, and each library in its
+    # steamapps/libraryfolders.vdf); type to search them, Enter starts one through Steam.
+    [extensions.steam]
+    enabled = false
+    path = "~/Library/Application Support/Steam"
+    root_search = true     # also list games matching the root search, after the apps
+    min_length = 2         # characters typed before the root search lists games
+    placeholder = "search Steam games"
 
     # Taildrop through the tailscale CLI: taildrop:send sends the files selected in Finder (or copied
     # files, or ones picked in an open panel) to a device you choose; taildrop:receive moves waiting
