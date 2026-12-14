@@ -85,4 +85,25 @@ import Testing
         // Disabled floor (<= 0) never triggers
         #expect(CaffeinateBatteryGuard.shouldStop(status: .init(isOnBattery: true, percent: 5), floorPercent: 0) == false)
     }
+
+    @Test func assertionPolicyDowngradesToSystemOnlyWhenLidClosed() {
+        #expect(CaffeinateAssertionPolicy.effectiveMode(requestedSystemOnly: false, lidClosed: false) == .displayAndSystem)
+        #expect(CaffeinateAssertionPolicy.effectiveMode(requestedSystemOnly: false, lidClosed: true) == .systemOnly)
+        #expect(CaffeinateAssertionPolicy.effectiveMode(requestedSystemOnly: true, lidClosed: false) == .systemOnly)
+        #expect(CaffeinateAssertionPolicy.effectiveMode(requestedSystemOnly: true, lidClosed: true) == .systemOnly)
+    }
+
+    @Test func thermalGuardStopsOnCriticalOrLidClosedSerious() {
+        // Nominal and fair never stop
+        #expect(CaffeinateThermalGuard.shouldStop(thermalState: .nominal, lidClosed: false) == false)
+        #expect(CaffeinateThermalGuard.shouldStop(thermalState: .nominal, lidClosed: true) == false)
+        #expect(CaffeinateThermalGuard.shouldStop(thermalState: .fair, lidClosed: false) == false)
+        #expect(CaffeinateThermalGuard.shouldStop(thermalState: .fair, lidClosed: true) == false)
+        // Serious only stops when the lid is closed
+        #expect(CaffeinateThermalGuard.shouldStop(thermalState: .serious, lidClosed: false) == false)
+        #expect(CaffeinateThermalGuard.shouldStop(thermalState: .serious, lidClosed: true) == true)
+        // Critical always stops
+        #expect(CaffeinateThermalGuard.shouldStop(thermalState: .critical, lidClosed: false) == true)
+        #expect(CaffeinateThermalGuard.shouldStop(thermalState: .critical, lidClosed: true) == true)
+    }
 }

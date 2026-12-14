@@ -214,3 +214,35 @@ public enum CaffeinateBatteryGuard {
         return status.percent <= floorPercent
     }
 }
+
+/// Pure decision helper for choosing whether caffeinate should prevent display sleep or only system sleep.
+public enum CaffeinateAssertionPolicy {
+    public enum Mode: Equatable, Sendable {
+        case displayAndSystem
+        case systemOnly
+    }
+
+    /// Returns `.systemOnly` whenever the caller explicitly requested system-only mode
+    /// or the laptop lid is closed (so the display and GPU compositor can sleep instead of
+    /// overheating inside a closed MacBook while SSH/Rex/T3 Code stay reachable).
+    public static func effectiveMode(requestedSystemOnly: Bool, lidClosed: Bool) -> Mode {
+        (requestedSystemOnly || lidClosed) ? .systemOnly : .displayAndSystem
+    }
+}
+
+/// Pure decision helper for stopping caffeinate automatically under high thermal pressure.
+public enum CaffeinateThermalGuard {
+    /// Returns true when caffeinate should auto-stop to protect the Mac from overheating:
+    /// - Always at `.critical` thermal state.
+    /// - At `.serious` thermal state when the lid is closed (e.g. inside a bag or sleeve).
+    public static func shouldStop(thermalState: ProcessInfo.ThermalState, lidClosed: Bool) -> Bool {
+        switch thermalState {
+        case .critical:
+            return true
+        case .serious:
+            return lidClosed
+        default:
+            return false
+        }
+    }
+}

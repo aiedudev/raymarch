@@ -1,19 +1,25 @@
 import AppKit
+import IOKit
 import IOKit.ps
 import IOKit.pwr_mgt
 import RaymarchCore
 
 /// Keeps the Mac awake until turned off, a timer expires, battery drops below the safety floor,
-/// or Raymarch quits. Normal mode prevents display + system sleep (`caffeinate -di`); lock/system-only
-/// mode prevents only system idle sleep (`caffeinate -i`) so the screen can lock & turn off while
-/// background processes and local AI runs keep going. Optionally disables lid-closed sleep via
-/// `pmset -a disablesleep 1` (restored to 0 when turned off or on quit).
+/// thermal pressure gets too high, or Raymarch quits. Normal mode prevents display + system sleep
+/// (`caffeinate -di`); lock/system-only mode prevents only system idle sleep (`caffeinate -i`) so
+/// the screen can lock & turn off while background processes, SSH, Rex, and local AI runs keep going.
+/// Optionally disables lid-closed sleep via `pmset -a disablesleep 1` (restored to 0 when turned off
+/// or on quit). While the lid is closed, the assertion automatically downgrades to system-only so the
+/// display & GPU compositor can sleep instead of overheating.
 @MainActor
 enum Caffeinate {
     private static var assertion: IOPMAssertionID = 0
     private static var statusItem: NSStatusItem?
     private static var timer: Timer?
-    private static var batteryTimer: Timer?
+    private static var guardTimer: Timer?
+    private static var thermalObserver: NSObjectProtocol?
+    private static var lidNotifyPort: IONotificationPortRef?
+    private static var lidInterestNotifier: io_object_t = IO_OBJECT_NULL
     private static let target = Target()
     private static let lidClosedKey = "caffeinateAllowLidClosed"
     private static let sleepDisabledKey = "caffeinateSleepDisabledByUs"
@@ -23,8 +29,12 @@ enum Caffeinate {
     private static let warnIcon = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Lid-closed sleep still disabled")
 
     private(set) static var expiresAt: Date?
-    /// True when holding a system-only assertion (display is allowed to sleep / lock while CPU stays awake).
+    /// True when the active assertion is system-only (display is allowed to sleep / lock while CPU stays awake).
     private(set) static var isSystemOnly: Bool = false
+    /// True when the caller explicitly requested system-only / lock mode (as opposed to auto-downgrade on lid close).
+    private static var requestedSystemOnly: Bool = false
+    /// Cached laptop lid state (`AppleClamshellState`), refreshed on start and via IOKit interest notifications.
+    private(set) static var isLidClosed: Bool = false
     /// When true, also sets `pmset -a disablesleep 1` while caffeinate is active so the Mac stays awake
     /// even when the lid is closed (requires admin privileges once unless passwordless sudo is configured).
     private(set) static var allowLidClosed: Bool = UserDefaults.standard.bool(forKey: lidClosedKey)
@@ -83,30 +93,9 @@ enum Caffeinate {
     /// When `lockScreen` is true, holds a system-only assertion (so the display can sleep) and locks macOS.
     static func on(for duration: TimeInterval? = nil, systemOnly: Bool = false, lockScreen: Bool = false) {
         if let duration, (!duration.isFinite || duration <= 0) { return }
-        let effectiveSystemOnly = systemOnly || lockScreen
-        if !isOn || isSystemOnly != effectiveSystemOnly {
-            let assertionType = (effectiveSystemOnly
-                ? kIOPMAssertionTypePreventUserIdleSystemSleep
-                : kIOPMAssertionTypePreventUserIdleDisplaySleep) as CFString
-            let reason = (effectiveSystemOnly
-                ? "Raymarch: macos:caffeinate_lock"
-                : "Raymarch: macos:caffeinate") as CFString
-            var id: IOPMAssertionID = 0
-            let result = IOPMAssertionCreateWithName(assertionType,
-                                                     IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                                     reason, &id)
-            guard result == kIOReturnSuccess else {
-                NSLog("raymarch: caffeinate failed: \(result)")
-                return
-            }
-            let oldAssertion = assertion
-            assertion = id
-            isSystemOnly = effectiveSystemOnly
-            if oldAssertion != 0 {
-                IOPMAssertionRelease(oldAssertion)
-            }
-            ensureStatusItem()
-        }
+        requestedSystemOnly = systemOnly || lockScreen
+        isLidClosed = readLidClosedState()
+        guard reconcileAssertion() else { return }
 
         if allowLidClosed && !sleepDisabledByUs {
             Task { @MainActor in
@@ -142,9 +131,49 @@ enum Caffeinate {
         } else {
             expiresAt = nil
         }
-        ensureBatteryGuardTimer()
+        startSafetyMonitors()
         updateStatusItem()
         onChange?()
+    }
+
+    /// Ensures the active IOPMAssertion matches `CaffeinateAssertionPolicy.effectiveMode(...)`.
+    /// Creates the replacement assertion before releasing the previous one so there is no gap.
+    @discardableResult
+    private static func reconcileAssertion() -> Bool {
+        let mode = CaffeinateAssertionPolicy.effectiveMode(
+            requestedSystemOnly: requestedSystemOnly,
+            lidClosed: isLidClosed
+        )
+        let wantSystemOnly = (mode == .systemOnly)
+        if isOn && isSystemOnly == wantSystemOnly {
+            return true
+        }
+        let assertionType = (wantSystemOnly
+            ? kIOPMAssertionTypePreventUserIdleSystemSleep
+            : kIOPMAssertionTypePreventUserIdleDisplaySleep) as CFString
+        let reason: CFString = if requestedSystemOnly {
+            "Raymarch: macos:caffeinate_lock" as CFString
+        } else if wantSystemOnly {
+            "Raymarch: macos:caffeinate (lid closed)" as CFString
+        } else {
+            "Raymarch: macos:caffeinate" as CFString
+        }
+        var id: IOPMAssertionID = 0
+        let result = IOPMAssertionCreateWithName(assertionType,
+                                                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                                 reason, &id)
+        guard result == kIOReturnSuccess else {
+            NSLog("raymarch: caffeinate failed: \(result)")
+            return false
+        }
+        let oldAssertion = assertion
+        assertion = id
+        isSystemOnly = wantSystemOnly
+        if oldAssertion != 0 {
+            IOPMAssertionRelease(oldAssertion)
+        }
+        ensureStatusItem()
+        return true
     }
 
     /// Turns caffeinate off and restores `disablesleep 0` if we enabled it.
@@ -154,10 +183,11 @@ enum Caffeinate {
         guard isOn || sleepDisabledByUs else { return }
         timer?.invalidate()
         timer = nil
-        batteryTimer?.invalidate()
-        batteryTimer = nil
+        stopSafetyMonitors()
         expiresAt = nil
         isSystemOnly = false
+        requestedSystemOnly = false
+        isLidClosed = false
         if assertion != 0 {
             IOPMAssertionRelease(assertion)
             assertion = 0
@@ -236,14 +266,113 @@ enum Caffeinate {
         return ok
     }
 
-    private static func ensureBatteryGuardTimer() {
-        guard batteryTimer == nil else { return }
-        let t = Timer(timeInterval: 30.0, repeats: true) { _ in
-            MainActor.assumeIsolated { Caffeinate.checkBatteryFloor() }
+    private static func startSafetyMonitors() {
+        if guardTimer == nil {
+            let t = Timer(timeInterval: 30.0, repeats: true) { _ in
+                MainActor.assumeIsolated { Caffeinate.runSafetyChecks() }
+            }
+            t.tolerance = 5.0
+            RunLoop.main.add(t, forMode: .common)
+            guardTimer = t
         }
-        t.tolerance = 5.0
-        RunLoop.main.add(t, forMode: .common)
-        batteryTimer = t
+        if thermalObserver == nil {
+            thermalObserver = NotificationCenter.default.addObserver(
+                forName: ProcessInfo.thermalStateDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { Caffeinate.checkThermalGuard() }
+            }
+        }
+        startLidStateObserver()
+    }
+
+    private static func stopSafetyMonitors() {
+        guardTimer?.invalidate()
+        guardTimer = nil
+        if let thermalObserver {
+            NotificationCenter.default.removeObserver(thermalObserver)
+            self.thermalObserver = nil
+        }
+        stopLidStateObserver()
+    }
+
+    private static func startLidStateObserver() {
+        guard lidNotifyPort == nil else { return }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard service != IO_OBJECT_NULL else { return }
+        defer { IOObjectRelease(service) }
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port).takeUnretainedValue(), .commonModes)
+        var notifier: io_object_t = IO_OBJECT_NULL
+        let callback: IOServiceInterestCallback = { _, _, _, _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { Caffeinate.handleLidStateChange() }
+            }
+        }
+        let kr = IOServiceAddInterestNotification(port, service, kIOGeneralInterest, callback, nil, &notifier)
+        if kr == KERN_SUCCESS {
+            lidNotifyPort = port
+            lidInterestNotifier = notifier
+        } else {
+            IONotificationPortDestroy(port)
+        }
+    }
+
+    private static func stopLidStateObserver() {
+        if lidInterestNotifier != IO_OBJECT_NULL {
+            IOObjectRelease(lidInterestNotifier)
+            lidInterestNotifier = IO_OBJECT_NULL
+        }
+        if let port = lidNotifyPort {
+            IONotificationPortDestroy(port)
+            lidNotifyPort = nil
+        }
+    }
+
+    private static func readLidClosedState() -> Bool {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard service != IO_OBJECT_NULL else { return false }
+        defer { IOObjectRelease(service) }
+        guard let prop = IORegistryEntryCreateCFProperty(
+            service,
+            "AppleClamshellState" as CFString,
+            kCFAllocatorDefault,
+            0
+        )?.takeRetainedValue() else {
+            return false
+        }
+        return (prop as? Bool) ?? false
+    }
+
+    private static func handleLidStateChange() {
+        guard isOn else { return }
+        let closed = readLidClosedState()
+        guard closed != isLidClosed else { return }
+        isLidClosed = closed
+        NSLog("raymarch: caffeinate lid state changed (closed=\(closed))")
+        reconcileAssertion()
+        updateStatusItem()
+        onChange?()
+        checkThermalGuard()
+    }
+
+    private static func runSafetyChecks() {
+        guard isOn else { return }
+        handleLidStateChange()
+        guard isOn else { return }
+        checkThermalGuard()
+        guard isOn else { return }
+        checkBatteryFloor()
+    }
+
+    private static func checkThermalGuard() {
+        guard isOn else { return }
+        let state = ProcessInfo.processInfo.thermalState
+        if CaffeinateThermalGuard.shouldStop(thermalState: state, lidClosed: isLidClosed) {
+            NSLog("raymarch: caffeinate stopped automatically due to thermal state \(state.rawValue) (lidClosed=\(isLidClosed))")
+            off(allowPrompt: false)
+        }
     }
 
     private static func checkBatteryFloor() {
