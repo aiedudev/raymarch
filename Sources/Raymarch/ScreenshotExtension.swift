@@ -22,6 +22,8 @@ final class ScreenshotExtension: LauncherExtension {
     private var activePlayer: AVAudioPlayer?
 
     private var entries: [ScreenshotEntry] = []
+    private var lastDirMtime: Date?
+    private var reloadTask: Task<Void, Never>?
     private var thumbs: [String: NSImage] = [:]
     private var pendingThumbs: Set<String> = []
     private var dimensionsCache: [String: String] = [:]
@@ -40,14 +42,21 @@ final class ScreenshotExtension: LauncherExtension {
     }
 
     func apply(_ s: ExtensionSettings) throws {
-        savePath = try s.path("save_path")
+        let nextPath = try s.path("save_path")
+        let pathChanged = nextPath != savePath
+        savePath = nextPath
         placeholder = try s.string("placeholder")
         soundEnabled = try s.bool("sound")
+        if pathChanged && !savePath.isEmpty {
+            reloadEntriesAsync(force: true)
+        }
     }
 
     func disable() {
         ocrTask?.cancel()
         ocrTask = nil
+        reloadTask?.cancel()
+        reloadTask = nil
     }
 
     var commands: [Command] {
@@ -155,6 +164,7 @@ final class ScreenshotExtension: LauncherExtension {
                 owner?.writeImageToPasteboard(png)
                 owner?.playCaptureSound(fullScreen: fullScreen)
                 owner?.indexSingleCapture(file)
+                owner?.reloadEntriesAsync(force: true)
             }
         }
     }
@@ -320,13 +330,45 @@ final class ScreenshotExtension: LauncherExtension {
     // MARK: - History / Viewer
 
     private func openHistory() {
-        reloadEntries()
-        startOCRBackfillIfNeeded()
         host.present(historyMode, "")
+        reloadEntriesAsync(force: false)
+    }
+
+    private func reloadEntriesAsync(force: Bool) {
+        let path = savePath
+        guard !path.isEmpty else {
+            entries = []
+            lastDirMtime = nil
+            return
+        }
+        let prevMtime = lastDirMtime
+        let hadEntries = !entries.isEmpty
+        reloadTask?.cancel()
+        reloadTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let dirMtime = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+            if !force && hadEntries, let dirMtime, dirMtime == prevMtime {
+                return
+            }
+            let listed = Screenshots.list(in: path)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.savePath == path else { return }
+                self.lastDirMtime = dirMtime
+                self.applyReloadedEntries(listed)
+                self.startOCRBackfillIfNeeded()
+                self.host.refresh("screenshots")
+            }
+        }
     }
 
     private func reloadEntries() {
-        entries = Screenshots.list(in: savePath)
+        let listed = Screenshots.list(in: savePath)
+        lastDirMtime = (try? FileManager.default.attributesOfItem(atPath: savePath))?[.modificationDate] as? Date
+        applyReloadedEntries(listed)
+    }
+
+    private func applyReloadedEntries(_ listed: [ScreenshotEntry]) {
+        entries = listed
         let valid = Set(entries.map(\.url.path))
         thumbs = thumbs.filter { valid.contains($0.key) }
         dimensionsCache = dimensionsCache.filter { valid.contains($0.key) }
