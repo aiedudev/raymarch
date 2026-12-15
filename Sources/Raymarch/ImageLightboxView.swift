@@ -276,7 +276,7 @@ final class ImageLightboxView: NSView {
         zoomLabel.alignment = .right
 
         hintLabel.stringValue = items.count > 1
-            ? "↑ / ↓ or ⌃K / ⌃J Browse   ·   + / - Zoom   ·   0 Reset   ·   ⌘C Copy   ·   Esc Close"
+            ? "↑ / ↓ or j / k Browse   ·   + / - Zoom   ·   0 Reset   ·   ⌘C Copy   ·   Esc Close"
             : "+ / - Zoom   ·   0 Reset   ·   ⌘C Copy   ·   Esc Close"
         hintLabel.font = NSFont(descriptor: font.fontDescriptor, size: theme.fontSize * 0.78) ?? font
         hintLabel.textColor = dim
@@ -513,23 +513,24 @@ final class ImageLightboxView: NSView {
             resetActualSize()
             return true
         }
-        // Up / Down or Ctrl+K / Ctrl+J browse through gallery screenshots when multiple items are available
+        // Up / Down, j / k, or Ctrl+J / Ctrl+K browse through gallery screenshots when multiple items are available
+        let isPlainOrCtrl = mods.isEmpty || mods == .control
         if items.count > 1 {
-            if code == 126 || (mods == .control && code == KeyCombo.keyCodes["k"]) {
+            if code == 126 || (isPlainOrCtrl && code == KeyCombo.keyCodes["k"]) {
                 stepItem(-1)
                 return true
             }
-            if code == 125 || (mods == .control && code == KeyCombo.keyCodes["j"]) {
+            if code == 125 || (isPlainOrCtrl && code == KeyCombo.keyCodes["j"]) {
                 stepItem(1)
                 return true
             }
         }
-        // Arrow keys / Ctrl+hjkl pan when zoomed larger than screen
+        // Arrow keys / hjkl / Ctrl+hjkl pan when zoomed larger than screen
         let step: CGFloat = 56
-        if code == 123 || (mods == .control && code == KeyCombo.keyCodes["h"]) { pan(dx: -step, dy: 0); return true }
-        if code == 124 || (mods == .control && code == KeyCombo.keyCodes["l"]) { pan(dx: step, dy: 0); return true }
-        if code == 126 || (mods == .control && code == KeyCombo.keyCodes["k"]) { pan(dx: 0, dy: -step); return true }
-        if code == 125 || (mods == .control && code == KeyCombo.keyCodes["j"]) { pan(dx: 0, dy: step); return true }
+        if code == 123 || (isPlainOrCtrl && code == KeyCombo.keyCodes["h"]) { pan(dx: -step, dy: 0); return true }
+        if code == 124 || (isPlainOrCtrl && code == KeyCombo.keyCodes["l"]) { pan(dx: step, dy: 0); return true }
+        if code == 126 || (isPlainOrCtrl && code == KeyCombo.keyCodes["k"]) { pan(dx: 0, dy: -step); return true }
+        if code == 125 || (isPlainOrCtrl && code == KeyCombo.keyCodes["j"]) { pan(dx: 0, dy: step); return true }
         return true
     }
 }
