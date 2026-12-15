@@ -539,7 +539,7 @@ final class ScreenshotExtension: LauncherExtension {
                 .appendingPathComponent("assets/\(name).wav")
         do {
             let player = try AVAudioPlayer(contentsOf: url)
-            player.volume = 1.0
+            player.volume = 0.45
             player.prepareToPlay()
             activePlayer = player
             player.play()
