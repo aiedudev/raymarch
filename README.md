@@ -1,6 +1,8 @@
 # Raymarch
 
-Raycast lite, declarative TOML config, no Electron, no accounts, BYOM AI, fully customizable UI.
+Raycast lite, declarative TOML config, no Electron, no accounts, **zero AI**, fully customizable UI.
+
+> **Note:** All AI features from upstream (`ai:ask`, `ai:self_modify`, `ai:pick_agent`, `spotify:ai`, `[extensions.semantic]` embeddings search, `[extensions.rex]` / `[extensions.herdr]` coding-agent managers, and `[extensions.transcribe]` ML dictation) have been completely removed in this fork.
 
 ![Apps and commands](docs/screenshots/apps.png)
 
@@ -8,11 +10,11 @@ Raycast lite, declarative TOML config, no Electron, no accounts, BYOM AI, fully 
 
 Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/raymarch) (`prod` branch) adding:
 
+- **All AI features removed:** Gutted `ai:ask`, `ai:self_modify`, `ai:close_self_modify`, `ai:pick_agent`, `spotify:ai`, `[extensions.semantic]`, `[extensions.rex]`, `[extensions.herdr]`, and `[extensions.transcribe]` for a lean, purely deterministic launcher.
 - ~~**Keychain-encrypted clipboard history:** Persisted `clipboard.json` and `clipboard-images/*.png` are encrypted at rest with a 256-bit `AES.GCM` key stored in the macOS login Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), with automatic one-time migration from legacy plaintext history.~~ *(Now in upstream — [PR #1](https://github.com/sylvanfranklin/raymarch/pull/1))*
 - **Snippets (`[extensions.snippets]`):** Raycast-style text snippets with an in-panel two-column GUI editor, plain-text TOML config (`~/.config/raymarch/snippets.toml`) with live reload, dynamic placeholders, and global keyword auto-expansion.
-- **Timed, lid-closed, & lock-screen Caffeinate:** Extends `macos:caffeinate` with presets, custom duration input, a live menu bar countdown, a lid-closed awake toggle, and `macos:caffeinate_lock` (system-only awake + native macOS Lock Screen with 15% battery floor auto-stop).
-- **Saved Screenshots & Gallery (`screenshot:gallery`):** Saves `screenshot:screen` and `screenshot:area` to `extensions.screenshot.save_path` (`~/Pictures/Screenshots` by default) while keeping them in the clipboard and `clipboard:history`. Includes an in-panel gallery with live previews, cached background **on-device Apple Vision OCR** text search (no model/server required, tolerant of sans-serif `I`/`l` OCR quirks), live OCR text snippets in the detail pane, `Copy Text (OCR)`, and reliable crosshair (`+`) cursor handling during region selection.
-- **Multi-agent `ai:self_modify` (`ai:pick_agent`):** Choose per-task or default coding agents (`agy` / Antigravity, `claude`, `codex`, `pi`, `gemini`, `opencode`) with per-CLI flag mapping.
+- **Timed, lid-closed, & lock-screen Caffeinate:** Extends `macos:caffeinate` with presets, custom duration input, a live menu bar countdown, a lid-closed awake toggle that automatically downgrades to system-only (`PreventUserIdleSystemSleep`) when the lid shuts so the display & GPU can sleep, a thermal safety guard, and `macos:caffeinate_lock` (system-only awake + native macOS Lock Screen with 15% battery floor auto-stop).
+- **Saved Screenshots & Gallery (`screenshot:gallery`):** Saves `screenshot:screen` and `screenshot:area` to `extensions.screenshot.save_path` (`~/Pictures/Screenshots` by default) while keeping them in the clipboard and `clipboard:history`. Includes an in-panel gallery with live previews, fullscreen lightbox navigation, cached background **on-device Apple Vision OCR** text search (no model/server required, tolerant of sans-serif `I`/`l` OCR quirks), live OCR text snippets in the detail pane, `Copy Text (OCR)`, and reliable crosshair (`+`) cursor handling during region selection.
 - **Raycast-style Kill Process (`macos:kill`) & Disk Ejector (`macos:eject`):** Instant process killer with real app icons, CPU/memory sorting, Kill All Instances, Copy PID/Name/Path, and automatic dismissal back to root; plus interactive `macos:eject` to pick and eject individual drives or **Eject All Disks** with live progress, `lsof` blocker detection, and `Force Kill All Blockers & Eject`.
 - **Optional `Vault` submodule:** Guards `VaultKit` behind `#if canImport(VaultKit)` so the fork builds and bundles cleanly without access to the private `raymarch-vault` submodule.
 
@@ -26,7 +28,6 @@ Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/ray
 | `macos:caffeinate_lock` | keep the Mac awake in the background (`PreventUserIdleSystemSleep`) while immediately locking the screen, with optional duration and 15% battery floor auto-stop |
 | `macos:caffeinate_lid` | toggles keeping the MacBook awake with the lid closed via `pmset -a disablesleep` (auto-restored on stop, timer expiry, or quit) |
 | `screenshot:gallery` | browse saved screenshots in `save_path` with thumbnails, live preview, and cached on-device Apple Vision OCR text search; Enter / `⌘C` copies image back to clipboard, `⌘↩` opens in Preview, `⌘K` runs `Copy Text (OCR)`, `Reveal in Finder`, or `Move to Trash` |
-| `ai:pick_agent` | sets the default coding agent (`agy`, `claude`, `codex`, `pi`, `gemini`, `opencode`) for `ai:self_modify` (also selectable per-task) |
 | `macos:kill` | Raycast + `btop`-style Kill Process: bundles app helpers & multi-instance processes with summed CPU/memory (`→` / `Ctrl+L` expands, `←` / `Ctrl+H` collapses), real app icons, instant `SIGKILL` on Enter, `⌘C` copies PID(s), `⌘K` for Terminate / Copy Name & Path / Sort by CPU or Memory |
 | `macos:eject` | interactive disk ejector: select any mounted external drive, SD card, DMG, or network share to eject individually, or choose **Eject All Disks** at the top; shows live progress, `lsof` blocking processes, and `Force Kill All Blockers & Eject` / `Force Eject` |
 
@@ -71,39 +72,19 @@ Press `⌥Space` to open the launcher. Type an app or command name and press `Re
 | Symbols | `symbols:emoji`, `symbols:unicode` | Find a character by name or code point. Press `Return` to paste or `⌘C` to copy. |
 | Clipboard | `clipboard:history`, `clipboard:typewrite` | Paste an earlier copy or type the clipboard as keystrokes. |
 | macOS | `macos:procs`, `macos:ports` | Find a process by CPU use or see which process owns a port. |
-| Spotify | `spotify:ai`, `spotify:play_pause` | Describe a mood to start a playlist, or toggle playback. |
+| Spotify | `spotify:play_pause` | Toggle Spotify playback. |
 | Devices | `bluetooth:devices`, `wifi:join` | Connect a paired device or join a network. |
 | Vault | `passwords:search`, `passwords:username`, `passwords:add` | Paste a password or username, or create a login. |
 | Vault management | `passwords:import`, `passwords:audit`, `passwords:sync`, `passwords:lock` | Import logins, review weak or reused passwords, sync across your tailnet, or lock this device. |
 | Browser autofill | `passwords:browser_setup`, `passwords:sites` | Set up autofill in a Chromium browser or open a saved site. |
 | App removal | `[extensions.uninstall]` | Select an app and press `⌘X`. Review its files before removal. For a Homebrew cask, Raymarch also runs `brew uninstall --zap --force`. |
 | Words | `words:dictionary`, `words:synonym_search` | Look up definitions or synonyms in the macOS dictionaries. Press Enter to copy a result. |
-| Semantic search | `[extensions.semantic]` | Find an app or command by meaning with a local embeddings server. |
-| Transcription | `transcribe:record`, `transcribe:history`, `transcribe:models` | Dictate on device, browse past transcripts, or check model downloads. |
 
 **Browser setup.** Run `passwords:browser_setup`. Open `chrome://extensions`, enable **Developer mode**, select **Load unpacked**, and choose the folder shown in Finder. Press `⌘⇧L` to fill the last login used on a site. Credential reads and writes require macOS authentication. Entries match exact origins; choose a login in the popup search to explicitly link another origin.
 
 **Vault security.** The master password is asked once every 7 days (`extensions.passwords.unlock_days`; 0 = until quit). The unlock lasts across sleep, screen lock and restarts: the vault key stays in a keychain item that only Raymarch reads without a prompt. `auto_lock_after` (seconds of inactivity) and `lock_on_sleep` lock sooner; both are off by default. `passwords:lock` locks and removes the kept key. The browser extension fills with ⌘↩ and needs no prompt when a signed Chromium browser started its host; any other caller gets a Touch ID prompt (`browser_confirm = true` prompts for the browser too). For a compromised key, use the vault CLI’s `recover NEW_DIRECTORY` command to create a fresh key and sync identity; changing the master password alone does not revoke a stolen key.
 
 **Audit actions.** On an individual password in `passwords:audit`, open `⌘K` for **Dismiss from Audit** (`⌘⇧D`) or **Set as Guaranteed Current** (`⌘⇧G`). Dismissal keeps the password saved; `passwords:search` offers **Restore to Audit**. Confirmation records your assertion, ranks it before guesses, and leaves weakness/reuse warnings active. Reviews are encrypted and synced, and expire when credentials change.
-
-**Transcription install.** Run `brew install sylvanfranklin/raymarch/raymarch-transcribe`. The first model download is about 820 MB.
-
-### spotify:ai
-
-Enable `[extensions.spotify]` and sign into the Spotify desktop app. Type
-**play ambient music** in Raymarch and press Return. Or open **spotify:ai**
-and describe what you want to hear, such as “something quiet for a rainy
-afternoon” or “fast electronic music for running”. Allow Automation access
-when macOS asks.
-
-With `[extensions.ai]` enabled, Raymarch sends your request to the configured
-chat model only after you press Return. The model picks a mood from a
-[fixed catalog](plugins/spotify/ai.lua) and Raymarch starts the
-corresponding existing playlist in the background. If Spotify is closed,
-Raymarch starts it hidden. It doesn't create or save playlists.
-If the model is off or unreachable, Raymarch tries keyword matching.
-If nothing fits, you can open the request in Spotify search.
 
 ## Configuration
 

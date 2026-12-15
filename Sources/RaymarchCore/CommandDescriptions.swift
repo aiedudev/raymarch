@@ -26,12 +26,6 @@ public enum CommandDescriptions {
         "macos:kill": "Kill a running process by name, app, or PID (Raycast Kill Process parity): force kill, terminate, kill all instances, sort by CPU or memory",
         "macos:ports": "Find which process uses a listening TCP or UDP port. Search by port number and terminate or force kill its owner",
 
-        "transcribe:record": "Dictate: record speech from the microphone and type the text; voice to text, speech recognition",
-        "transcribe:record_send": "Dictate a message: record speech, type the text and press return to send it",
-        "transcribe:history": "Show the texts dictated before; transcription history",
-        "transcribe:paste_last": "Paste the last dictated text again",
-        "transcribe:models": "Choose the speech recognition model for dictation; download whisper models",
-
         "airdrop:clipboard": "Send the copied text or file to a nearby Apple device with AirDrop",
         "airdrop:send": "Share files to a nearby iPhone, iPad or Mac with AirDrop",
         "airdrop:receive": "Receive files from a nearby device with AirDrop; make this Mac visible to everyone",
@@ -42,7 +36,6 @@ public enum CommandDescriptions {
         "pdf:open": "Find and open a PDF document; read a pdf file",
         "words:synonym_search": "Find synonyms and similar words in the thesaurus and copy a word or phrase",
         "words:dictionary": "Look up a word in the dictionary: its definition, meaning, synonyms and origin; thesaurus",
-        "ai:ask": "Ask a local AI model (Qwen) a question and read its answer; chat, LLM, assistant",
         "system_settings:search": "Open a pane of System Settings; macOS preferences, control panel",
         "menu_bar:search": "Search and click the menu items of the front app; run a menu command",
         "keepassxc:search": "Search the KeePassXC password database and copy a password",
@@ -66,13 +59,10 @@ public enum CommandDescriptions {
         "downloads:show_last": "Show the most recently downloaded file; latest download",
         "downloads:show_last_media": "Show the most recently downloaded image or video",
 
-        "ai:self_modify": "Ask an AI agent to change Raymarch itself; edit the launcher's code",
         "raymarch:dredge": "Find apps and commands hidden from the search (buried) and put them back; unhide, restore",
-        "ai:close_self_modify": "Stop and close the agent that changes Raymarch",
         "raymarch:restart": "Restart Raymarch; relaunch and reload the launcher",
         "raymarch:self_update": "Update Raymarch to the newest version",
         "raymarch:pick_icon": "Choose the look of the Raymarch app icon",
-        "ai:pick_agent": "Choose the default coding agent (Antigravity agy, Claude Code, Codex, Pi, Gemini, OpenCode) for ai:self_modify",
         "raymarch:usage": "Show how often each command was run; statistics",
         "raymarch:settings": "Show and change the Raymarch settings; configuration, preferences",
         "raymarch:keybinds": "Show the keyboard shortcuts and hotkeys; key bindings",
@@ -88,9 +78,6 @@ public enum CommandDescriptions {
         "screenshot:gallery": "View and browse saved screenshots in a gallery with live preview and OCR text search; copy old screenshots or their text back to the clipboard",
 
         "spotify:play_pause": "Play or pause the music in Spotify; toggle playback",
-        "spotify:ai": "Use AI to play a playlist for a mood, activity or genre. Put on ambient music, jazz for dinner, or beats to focus.",
         "steam:games": "Search and start the installed Steam games; play a game",
-        "rex:agents": "Show the AI coding agents running in Rex terminals",
-        "herdr:agents": "Show the AI coding agents running in Herdr terminals",
     ]
 }

@@ -6,9 +6,9 @@ import RayLua
 public enum LuaPlugin {
     public static let ids = [
         "bluetooth:devices", "brew:install", "brew:uninstall", "brew:upgrade", "clipboard:typewrite",
-        "downloads:show_last", "downloads:show_last_media", "herdr:agents", "macos:caffeinate",
+        "downloads:show_last", "downloads:show_last_media", "macos:caffeinate",
         "macos:empty_trash", "macos:ports", "macos:procs", "macos:restart", "macos:shut_down",
-        "macos:sleep", "pdf:open", "rex:agents", "spotify:play_pause", "spotify:ai", "steam:games",
+        "macos:sleep", "pdf:open", "spotify:play_pause", "steam:games",
         "taildrop:send", "wifi:join", "words:synonym_search"
     ]
 

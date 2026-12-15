@@ -74,11 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return true
         }
-        panel.onToggleAgents = { [unowned self] in
-            AgentRows.hidden.toggle()
-            if panel.mode.name == AgentRows.rootMode { panel.updateResults() }
-            return AgentRows.hidden ? "Agents hidden" : "Agents shown"
-        }
         panel.hotkeyFor = { [unowned self] in hotkey(for: $0) }
         panel.onRecording = { [unowned self] recording in
             // Pause every global hotkey while recording so the keys reach the recorder.
@@ -134,14 +129,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             clipboard, SnippetsExtension(host: extensionHost), symbols, CalculatorExtension(host: extensionHost), NaturalCalcExtension(host: extensionHost), BrewExtension(host: extensionHost), ScreenshotExtension(host: extensionHost) { [unowned self] in NSColor(config.appearance.accent) },
             dictionary,
             KeePassXCExtension(host: extensionHost),
-            SpotifyExtension(host: extensionHost, settings: { [unowned self] in config.extensions["ai"] },
-                             dismiss: { [unowned self] in panel.dismiss() }),
+            SpotifyExtension(),
             pdf, FilesExtension(host: extensionHost) { [unowned self] in pdf.open($0) },
-            RexExtension(host: extensionHost), TaildropExtension(host: extensionHost),
-            AirDropExtension(host: extensionHost), HerdrExtension(host: extensionHost), TranscribeExtension(host: extensionHost),
+            TaildropExtension(host: extensionHost),
+            AirDropExtension(host: extensionHost),
             SystemSettingsExtension(host: extensionHost), MenuBarExtension(host: extensionHost), WiFiExtension(host: extensionHost),
             BluetoothExtension(host: extensionHost),
-            SemanticExtension(host: extensionHost), AskExtension(host: extensionHost), DownloadsExtension(host: extensionHost),
+            DownloadsExtension(host: extensionHost),
             SteamExtension(host: extensionHost), uninstaller,
         ]
         #if canImport(VaultKit)

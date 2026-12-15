@@ -15,11 +15,6 @@ import RaymarchCore
 /// raymarch:pick_icon lists the app icon styles, a picture of the selected one beside the list; Enter
 /// writes icon.style, then builds and installs Raymarch from its source (scripts/install.sh) and restarts
 /// it, because the bundle gets the icon when the app is built. With no source, only the setting changes.
-/// ai:self_modify takes a change in words and starts a Claude Code agent that makes it in
-/// Raymarch's source, in a new Rex session; Rex starts a headless server if none is running. Its row
-/// shows in the self_modify color, and `SelfModifyWatch` tells you when it finished.
-/// ai:close_self_modify ends the Rex sessions of every agent ai:self_modify started.
-/// Its launcher hotkey, pressed with text typed, starts the agent on that text at once.
 @MainActor
 final class RaymarchExtension: LauncherExtension {
     static let id = "raymarch"
@@ -28,20 +23,11 @@ final class RaymarchExtension: LauncherExtension {
     /// The list an edit returns to, and what was typed in it.
     private var list = List.settings
     private var listQuery = ""
-    private var selfModify = SelfModify()
-    /// Why the last agent didn't start, shown in the prompt until something is typed.
-    private var selfModifyError: String?
     /// Whether raymarch:settings and raymarch:keybinds are listed.
     private var showSettings = true, showKeybinds = true, showExtensions = true
     private let update = SelfUpdate()
     /// An extension's commands by id, with their scope, e.g. "raymarch:settings"; set by the app delegate.
     var extensionCommands: (String) -> [String] = { _ in [] }
-
-    /// The self_modify_* settings.
-    private struct SelfModify {
-        var dir = "", rex = "", command = "claude", model = "", effort = "", permissionMode = "", context = ""
-        var mute = false
-    }
 
     /// Where this build's source was, three levels up from this file; for a build made in a git
     /// worktree, the main checkout.
@@ -65,33 +51,18 @@ final class RaymarchExtension: LauncherExtension {
     }
 
     func apply(_ s: ExtensionSettings) throws {
-        selfModify = SelfModify(dir: try s.path("self_modify_dir"), rex: try s.path("self_modify_rex"),
-                                command: try s.string("self_modify_command"), model: try s.string("self_modify_model"),
-                                effort: try s.string("self_modify_effort"),
-                                permissionMode: try s.string("self_modify_permission_mode"),
-                                context: try s.string("self_modify_context"),
-                                mute: try s.bool("self_modify_mute"))
-        SelfModifyWatch.shared.notify = try s.bool("self_modify_notify")
-        SelfModifyWatch.shared.opensAgent = try s.bool("self_modify_notify_opens_agent")
         showSettings = try s.bool("settings")
         showKeybinds = try s.bool("keybinds")
         showExtensions = try s.bool("extensions")
     }
 
     var commands: [Command] {
-        var all = [Command(id: "self_modify", keepsOpen: true,
-                           withText: { [unowned self] in startSelfModify($0) }, scope: "ai") { [unowned self] in
-            selfModifyError = nil
-            host.present(selfModifyMode, "")
-         },
-         Command(id: "close_self_modify", scope: "ai") { [unowned self] in closeSelfModify() },
-         Command(id: "restart") { Self.restartApp() },
+        var all = [Command(id: "restart") { Self.restartApp() },
          Command(id: "self_update", keepsOpen: true) { [unowned self] in
             update.start()
             host.root("")
          },
          Command(id: "pick_icon", keepsOpen: true) { [unowned self] in host.present(iconMode, "") },
-         Command(id: "pick_agent", keepsOpen: true, scope: "ai") { [unowned self] in host.present(agentPickerMode(returnTo: nil), "") },
          Command(id: "usage", keepsOpen: true) { [unowned self] in host.present(usageMode, "") },
          Command(id: "settings", keepsOpen: true) { [unowned self] in host.present(listMode(.settings), "") },
          Command(id: "keybinds", keepsOpen: true) { [unowned self] in host.present(listMode(.keybinds), "") },
@@ -150,172 +121,6 @@ final class RaymarchExtension: LauncherExtension {
 
     func panelDidClose() { update.clearFinished() }
 
-    // MARK: Self modify
-
-    private var defaultAgentLabel: String {
-        let name = AgentPreset.matching(command: selfModify.command)?.title ?? Self.program(selfModify)
-        if selfModify.model.isEmpty { return name }
-        return "\(name) · \(selfModify.model)"
-    }
-
-    private func effectiveSettings(override preset: AgentPreset?) -> SelfModify {
-        guard let preset else { return selfModify }
-        var copy = selfModify
-        copy.command = preset.command
-        copy.model = preset.defaultModel
-        copy.effort = preset.defaultEffort
-        return copy
-    }
-
-    private func otherAgentPresets() -> [AgentPreset] {
-        let current = Self.program(selfModify).lowercased()
-        return AgentPreset.all.filter { $0.command.lowercased() != current }
-    }
-
-    private func agentPickerMode(returnTo: PanelMode?) -> PanelMode {
-        PanelMode(name: "pick-agent", placeholder: "choose default coding agent", search: { [unowned self] q in
-            let current = Self.program(selfModify).lowercased()
-            let trimmed = q.trimmingCharacters(in: .whitespaces).lowercased()
-            let shown = trimmed.isEmpty ? AgentPreset.all : AgentPreset.all.filter {
-                $0.title.lowercased().contains(trimmed) || $0.command.lowercased().contains(trimmed)
-            }
-            return PanelResults(shown.map { preset in
-                let isCurrent = preset.command.lowercased() == current
-                let detail = preset.defaultModel.isEmpty ? preset.command : "\(preset.command) · \(preset.defaultModel)"
-                return PanelItem(
-                    title: preset.title,
-                    iconPath: nil,
-                    symbol: isCurrent ? "checkmark.circle.fill" : "circle",
-                    kind: ItemKind(label: isCurrent ? "Default (\(detail))" : detail, standalone: true),
-                    keepsOpen: true
-                ) { [unowned self] in
-                    setDefaultAgent(preset)
-                    if let returnTo { host.present(returnTo, "") } else { host.root("") }
-                }
-            })
-        }, onClose: { [unowned self] in
-            if let returnTo { host.present(returnTo, "") } else { host.root("") }
-        })
-    }
-
-    private func setDefaultAgent(_ preset: AgentPreset) {
-        let updates: [(path: String, value: String)] = [
-            ("extensions.raymarch.self_modify_command", preset.command),
-            ("extensions.raymarch.self_modify_model", preset.defaultModel),
-            ("extensions.raymarch.self_modify_effort", preset.defaultEffort),
-        ]
-        do {
-            let url = try ConfigLocation.ensureExists()
-            var text = try String(contentsOf: url, encoding: .utf8)
-            for item in updates {
-                let all = try SettingsCatalog.list(user: text)
-                if let setting = all.first(where: { $0.path == item.path }) {
-                    text = try SettingsCatalog.apply(text, setting, literal: SettingsCatalog.literal(.string(item.value)))
-                }
-            }
-            try text.write(to: url, atomically: true, encoding: .utf8)
-            reload()
-        } catch {
-            NSLog("raymarch: could not set default agent: \(error)")
-        }
-    }
-
-    private var selfModifyMode: PanelMode {
-        PanelMode(name: "self-modify", placeholder: "what should change in raymarch?", search: { [unowned self] q in
-            let text = q.trimmingCharacters(in: .whitespacesAndNewlines)
-            var rows: [PanelItem] = []
-            if let e = selfModifyError {
-                if text.isEmpty { rows.append(message(e)) } else { selfModifyError = nil }
-            }
-            if text.isEmpty {
-                rows.append(message("Type a change; Enter starts \(defaultAgentLabel) in Rex"))
-                rows.append(PanelItem(
-                    title: "Default Agent: \(defaultAgentLabel)",
-                    iconPath: nil,
-                    symbol: "cpu",
-                    kind: ItemKind(label: "Change default", standalone: true),
-                    keepsOpen: true
-                ) { [unowned self] in
-                    host.present(agentPickerMode(returnTo: selfModifyMode), "")
-                })
-            } else {
-                rows.append(PanelItem(title: "Change Raymarch: \(text)", iconPath: nil, symbol: "wand.and.stars",
-                                      kind: ItemKind(label: defaultAgentLabel, standalone: true), keepsOpen: true) { [unowned self] in
-                    startSelfModify(text)
-                })
-                for preset in otherAgentPresets() {
-                    rows.append(PanelItem(
-                        title: "Run with \(preset.title)",
-                        iconPath: nil,
-                        symbol: "sparkles",
-                        kind: ItemKind(label: preset.defaultModel.isEmpty ? preset.command : preset.defaultModel, standalone: true),
-                        keepsOpen: true
-                    ) { [unowned self] in
-                        startSelfModify(text, override: preset)
-                    })
-                }
-            }
-            return PanelResults(rows)
-        }, onClose: host.backToRoot)
-    }
-
-    /// Starts the agent in a new Rex session in Raymarch's source, then goes back to the root search,
-    /// where the agent shows at once, and while it works, if the rex extension is on.
-    private func startSelfModify(_ task: String, override preset: AgentPreset? = nil) {
-        let s = effectiveSettings(override: preset)
-        let dir = s.dir.isEmpty ? Self.builtFrom : s.dir
-        guard FileManager.default.fileExists(atPath: dir + "/Package.swift") else {
-            return failSelfModify("Raymarch's source isn't at \(dir); set extensions.raymarch.self_modify_dir")
-        }
-        guard let rex = RexExtension.findCLI(s.rex) else {
-            return failSelfModify("Rex's command-line tool wasn't found; set extensions.raymarch.self_modify_rex")
-        }
-        let context = s.context + "\nRaymarch's source: \(dir). The user's config file: \(ConfigLocation.url.path)."
-        let waking = SelfModifyWatch.shared.starting(task, app: Self.program(s), dir: dir, home: false)
-        host.root("")
-        Task { [weak self] in
-            let r = await Subprocess.run(rex, ["new", "self-modify", "--cwd", dir, "--interactive", "--json", "--"]
-                                         + Self.agent(s, context: context, task: task), errors: true)
-            let made = r.ok ? RexAgents.terminal(new: r.data, label: "self-modify") : nil
-            // The watch follows the agent's pane, which keeps its ID if its tab moves to another session.
-            if let made { SelfModifyWatch.shared.add(pane: made.blockID, task: task) }
-            SelfModifyWatch.shared.started(waking, terminal: made)
-            if s.mute, let made { await RexExtension.mute(rex, window: made.windowID) }
-            guard let self, !r.ok else { return }
-            failSelfModify("Rex didn't start the agent: " + String(decoding: r.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-    }
-
-    /// The agent's program by name, as its row shows it until Rex reports it.
-    private static func program(_ s: SelfModify) -> String { (s.command as NSString).lastPathComponent }
-
-    /// The agent's command line: the self_modify_* settings, the context, then the task.
-    private static func agent(_ s: SelfModify, context: String, task: String) -> [String] {
-        AgentCommand.build(command: s.command, model: s.model, effort: s.effort,
-                           permissionMode: s.permissionMode, context: context, task: task)
-    }
-
-    /// Closes the Rex pane of every agent self_modify started (or the session, for ones saved by
-    /// session), one at a time, since Rex closes none of a list when one is gone already.
-    private func closeSelfModify() {
-        let panes = SelfModifyWatch.shared.closeAll()
-        guard !panes.isEmpty, let rex = RexExtension.findCLI(selfModify.rex) else { return }
-        Task {
-            for id in panes {
-                // A full block ID names its session too.
-                let args = id.hasPrefix("session:") ? ["session", "kill", id] : ["block", "close", "-s", id, id]
-                let r = await Subprocess.run(rex, args, errors: true)
-                if !r.ok { NSLog("raymarch: close_self_modify \(id): " + String(decoding: r.data, as: UTF8.self)) }
-            }
-        }
-    }
-
-    private func failSelfModify(_ why: String) {
-        NSLog("raymarch: self_modify: \(why)")
-        selfModifyError = why
-        host.present(selfModifyMode, "")
-    }
-
     // MARK: Pick icon
 
     /// Row pictures, by style and size.
@@ -363,7 +168,7 @@ final class RaymarchExtension: LauncherExtension {
 
     /// Raymarch's source, if it is there, and the folder of the running bundle; nil for a run with no bundle.
     private var installTarget: (script: String, dir: String)? {
-        let source = selfModify.dir.isEmpty ? Self.builtFrom : selfModify.dir
+        let source = Self.builtFrom
         let script = source + "/scripts/install.sh", bundle = Bundle.main.bundlePath
         guard bundle.hasSuffix(".app"), FileManager.default.isExecutableFile(atPath: script) else { return nil }
         return (script, (bundle as NSString).deletingLastPathComponent)

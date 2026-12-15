@@ -147,13 +147,9 @@ extension Config {
 
     [hotkeys.commands]
     "clipboard:history" = "alt+v"   # an empty string turns a default hotkey off
-    "transcribe:record" = "f5"      # hold to record
-    "transcribe:paste_last" = "cmd+alt+v"
     "downloads:show_last_media" = "alt+shift+f"
 
-    # Commands (by id) whose keys work only while the launcher is open, so other apps keep them,
-    # e.g. "ai:self_modify" = "cmd+s". With text typed, self_modify's key starts the agent on that
-    # text at once.
+    # Commands (by id) whose keys work only while the launcher is open, so other apps keep them.
     [hotkeys.launcher]
 
     # Color picker: "Pick Color" shows a magnifier; clicking copies the color under it.
@@ -228,11 +224,6 @@ extension Config {
     "raymarch:extensions" = "puzzlepiece.extension"
     "raymarch:usage" = "chart.bar"
     "raymarch:pick_icon" = "photo.on.rectangle"
-    "ai:pick_agent" = "cpu"
-    "ai:self_modify" = "raymarch"
-    "ai:close_self_modify" = "xmark.circle"
-    "rex:agents" = "sparkles"
-    "herdr:agents" = "sparkles"
     "brew:install" = "shippingbox"
     "brew:uninstall" = "trash"
     "brew:upgrade" = "arrow.triangle.2.circlepath"
@@ -254,13 +245,7 @@ extension Config {
     "passwords:lock" = "lock"
     "pdf:open" = "doc.richtext"
     "spotify:play_pause" = "playpause"
-    "spotify:ai" = "music.note.list"
     "steam:games" = "gamecontroller"
-    "transcribe:record" = "mic"
-    "transcribe:record_send" = "return"
-    "transcribe:history" = "text.quote"
-    "transcribe:paste_last" = "doc.on.clipboard"
-    "transcribe:models" = "arrow.down.circle"
     "taildrop:send" = "paperplane"
     "taildrop:receive" = "tray.and.arrow.down"
     "taildrop:clipboard" = "doc.on.clipboard"
@@ -296,25 +281,12 @@ extension Config {
     # and raymarch:keybinds search the settings and the shortcuts: Enter flips a true/false one or types a
     # new value, written into this file. raymarch:usage lists every command with how many times it was run,
     # by the launcher or a hotkey, the most used first. raymarch:pick_icon lists the icon styles with a picture of each;
-    # Enter sets icon.style, then builds and installs Raymarch from its source (self_modify_dir) and restarts it.
+    # Enter sets icon.style, then builds and installs Raymarch from its source and restarts it.
     [extensions.raymarch]
     enabled = true
     settings = true                      # list raymarch:settings
     keybinds = true                      # list raymarch:keybinds
     extensions = true                    # list raymarch:extensions: every extension with its commands; Enter or space (keybinds.toggle) turns one on or off
-    # ai:self_modify: type a change and a Claude Code agent makes it in Raymarch's source, in a
-    # new Rex session; Rex starts a headless server if none is running. Agents need the rex extension
-    # to show in the launcher. ai:close_self_modify ends the Rex sessions of all those agents.
-    self_modify_dir = ""                 # Raymarch's source; empty = where this build was made (the main checkout, for a build from a git worktree)
-    self_modify_rex = ""                 # the rex command; empty = find it on the PATH or inside Rex.app
-    self_modify_command = "claude"       # the agent, run with your login shell's environment
-    self_modify_model = "claude-opus-5-5"
-    self_modify_effort = "medium"        # low, medium, high, xhigh or max; empty = the agent's default
-    self_modify_permission_mode = "auto" # acceptEdits, auto, bypassPermissions, …; empty = ask
-    self_modify_notify = true            # a notification when the agent finishes (needs the rex extension); it then leads the root search until you open it
-    self_modify_notify_opens_agent = true # clicking the notification shows the agent's pane in Rex; false = opens the launcher
-    self_modify_mute = false             # true = mute the self_modify agent's tab in Rex: no Rex sound or notification when it finishes
-    self_modify_context = "You are changing Raymarch, a keyboard launcher for macOS written in Swift with AppKit, from inside Raymarch itself: the user typed the request into Raymarch's ai:self_modify command and is not watching this terminal, so don't ask questions; decide, make the change and finish. Sources/Raymarch holds the app and Sources/RaymarchCore the parts with tests. Every setting, with its documented default, is in Config.defaultTOML in Sources/RaymarchCore/Config.swift. Meet a request with a change to the user's config file when a setting already covers it, and with a code change otherwise, adding a setting for new behavior. Follow AGENTS.md and the user's CLAUDE.md. After a code change run make test, commit, then run make install, which merges your branch into main, rebuilds Raymarch from main and restarts it, so the installed copy has the work of every agent; it waits while Raymarch is recording or another install runs, so let it. If it stops on a merge conflict or a failed test, fix that on your branch, commit and run it again. Never install in another way. Commit in every git repository you change."
 
     # Clipboard history: copied text is remembered; clipboard:history browses it.
     # clipboard:typewrite types the clipboard's text key by key into the frontmost app, for fields that
@@ -363,28 +335,6 @@ extension Config {
     exclude = ["Library", "node_modules"] # folders skipped wherever they are; hidden ones always are
     max_results = 8
     min_length = 2                       # characters typed before files are searched
-
-    # Rex: rex:agents lists the coding agents running in Rex's terminals, blocked ones first, and keeps
-    # the list current while open. Enter on an agent opens a prompt: type a message to send it, or with
-    # nothing typed, Enter shows the agent in Rex. Agents that report their status to Rex
-    # are always found; ones that don't are found by the program names under agents.
-    [extensions.rex]
-    enabled = false
-    agents = ["agy", "claude", "codex", "pi", "gemini", "opencode", "aider", "amp", "cursor-agent", "goose", "crush"]
-    cli = ""             # the rex command; empty = find it on the PATH or inside Rex.app
-    refresh = 2          # seconds between updates while the list is open
-    starting_refresh = 0.4 # the same while an agent Raymarch started is not yet at work in Rex; its row shows at once
-    in_root = true       # agents are rows at the top of the root search (only working ones until you type), in place of rex:agents
-    colors = true        # an agent's terminal shows in its own colors and styles; false = plain text
-
-    # Herdr: herdr:agents lists the coding agents running in Herdr, the ones that need you first. Enter on
-    # one opens a prompt: type a message to send it, or press Enter on nothing to show the agent in Herdr.
-    [extensions.herdr]
-    enabled = false
-    cli = ""             # herdr-core; empty = hc or herdr-core in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin
-    app_cli = ""         # herdr-app, which focuses the agent in the window; empty = found the same way
-    refresh = 2          # seconds between updates while the list is open
-    in_root = true       # agents are rows at the top of the root search (only working ones until you type), in place of herdr:agents
 
     [extensions.calculator]
     # Typed arithmetic such as 2 * (3 + 4) ^ 2 shows its answer as the first row; Enter copies it.
@@ -569,73 +519,6 @@ extension Config {
     # the battery level when macOS reports it.
     [extensions.bluetooth]
     enabled = true
-
-    # AI: ai:ask asks a local chat model one question, e.g. Qwen in oMLX on this Mac; nothing
-    # leaves the Mac. Type the question and press Return (from the root search, its hotkey or Return on
-    # ai:ask asks what is typed); the answer streams into the panel. Return copies the answer; Escape closes the panel.
-    # Each question stands alone. Needs an OpenAI-compatible server (POST <url>/chat/completions).
-    # The command and its rows show the model's logo (Qwen, Gemma or Gemini, GPT, Claude); a symbol
-    # set for ai:ask in [commands.symbols] shows instead.
-    # ai:self_modify and ai:close_self_modify are under [extensions.raymarch].
-    [extensions.ai]
-    enabled = false
-    url = "http://127.0.0.1:8000/v1"   # the server; /chat/completions is added
-    model = "Qwen4-35B-A3B-oQ4e-mtp"
-    api_key = ""         # sent as a Bearer token; empty = none
-    system = "Answer briefly and plainly."   # the system prompt; empty = none
-    thinking = false     # let a Qwen model reason before it answers: slower, sometimes better
-    max_tokens = 0       # the longest answer, in tokens; 0 = the server's limit
-    placeholder = ""     # empty = "ask " and the model's family, e.g. "ask Qwen"
-    use_typed = true     # from the root search, ask what is typed at once
-    keep_open = true     # the panel stays open when focus moves to another app
-
-    # Semantic search: finds apps and commands by what they are, e.g. "video editor" finds iMovie. A local
-    # embedding model compares the typed text with each app (its name, its App Store category and the
-    # document kinds it opens) and each command (its name). The ones that stand out show after the apps
-    # and commands that match by name. Needs an OpenAI-compatible embeddings server on this Mac, e.g.
-    # oMLX with EmbeddingGemma 2; nothing leaves the Mac. Each app and command is embedded once; the
-    # vectors are kept in ~/Library/Caches/dev.raymarch.Raymarch/embeddings.json. Files are not searched.
-    [extensions.semantic]
-    enabled = false
-    url = "http://127.0.0.1:8000/v1"   # the server; /embeddings is added
-    model = "embeddinggemma-2-bf16"
-    api_key = ""         # sent as a Bearer token; empty = none
-    limit = 4            # the most rows shown
-    threshold = 3        # how far a match must stand out from the rest, in standard deviations; lower shows more
-    min_chars = 3        # typed characters before it searches
-
-    # Speech to text with NVIDIA Parakeet on device, through raymarch-transcribe (a separate project;
-    # make install there). transcribe:record records while its hotkey (F5) is held; letting go
-    # transcribes, copies and pastes. From the launcher it starts, and its row at the top stops it.
-    # transcribe:record_send does the same, then presses Return, so the text is sent at once.
-    # While recording, pressing Hyper (⌃⌥⇧⌘) turns it into record_send; letting go of Hyper turns it back.
-    # While a record hotkey is held, cancel_key (Escape) stops and discards the recording, and copy_key (C)
-    # stops, transcribes and only copies the text: no paste, and the text stays on the clipboard.
-    # transcribe:history lists past transcriptions; Enter pastes one. transcribe:paste_last (⌥⌘V)
-    # pastes the newest.
-    # The models (Parakeet TDT 0.6B v3, 460 MB; Parakeet CTC 110M, 100 MB, only with a vocabulary) are
-    # fetched the first time. Until they are ready nothing records: a record command opens
-    # transcribe:models instead, which lists each model and how far its download is; a row at the top of
-    # the root search and the menu bar show the progress too. Needs raymarch-transcribe 0.2.0 or later.
-    [extensions.transcribe]
-    enabled = false
-    cli = ""             # raymarch-transcribe; empty = ~/.local/bin, /opt/homebrew/bin or /usr/local/bin
-    paste = true         # paste into the frontmost app, then restore the clipboard; false only copies (pasting needs Accessibility)
-    sounds = true        # a sound when recording starts, stops and fails
-    sound_device = "AirPods"  # play the sounds on the first output whose name contains this; "default" or none connected = system output
-    keep_open = true     # transcribe:record leaves the launcher open if it shows; false closes it
-    caret_effect = true  # a turning hexagon, drawn by a shader over the screen, around the mouse pointer while recording and transcribing
-    device = "builtin"   # the Mac's own microphone, so AirPods keep full quality; "default" = system input, or part of a device name
-    warm_mic = true      # keep the microphone on between recordings: recording starts at once, with 0.3 s before the key; macOS shows the microphone in use
-    placeholder = "search transcriptions"
-    # Words the transcription bends toward: names and terms it would mishear. A second model listens for
-    # each one and fixes what sounds like it ("Telphibious" → "Talthybius"), then case, spaces and hyphens
-    # ("stormy seas" → "StormySeas"). Real words that sound alike can be pulled too ("herder" → "Herdr").
-    vocabulary = []      # e.g. ["Raymarch", "Talthybius", "Typst"]
-    remove_fillers = true  # remove um, uh, er, ah, hmm and mm, with their comma or full stop; false keeps them
-    cancel_key = "escape"  # while a record hotkey is held: stop and discard the recording; "" = none
-    copy_key = "c"         # while a record hotkey is held: stop, transcribe and only copy the text, no paste; "" = none
-    menu_bar_progress = true  # while a model downloads, show its progress in the menu bar; its menu lists the models
 
     # Add a shell command under [scripts.<id>]. The id can use letters, digits, "_" and "-".
     # Use "script:<id>" in hotkeys.commands, hotkeys.launcher, commands.symbols and commands.disabled.
