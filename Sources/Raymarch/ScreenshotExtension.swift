@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import ImageIO
 import RaymarchCore
 import Vision
@@ -18,8 +19,7 @@ final class ScreenshotExtension: LauncherExtension {
     private var savePath = ""
     private var placeholder = "search screenshots"
     private var soundEnabled = true
-    private var captureSound: NSSound?
-    private var screenSound: NSSound?
+    private var activePlayer: AVAudioPlayer?
 
     private var entries: [ScreenshotEntry] = []
     private var thumbs: [String: NSImage] = [:]
@@ -531,27 +531,21 @@ final class ScreenshotExtension: LauncherExtension {
     private func playCaptureSound(fullScreen: Bool = false) {
         guard soundEnabled else { return }
         let name = fullScreen ? "screenshot-screen" : "screenshot-capture"
-        let sound: NSSound?
-        if fullScreen {
-            if screenSound == nil { screenSound = loadBundledSound(named: name) }
-            sound = screenSound
-        } else {
-            if captureSound == nil { captureSound = loadBundledSound(named: name) }
-            sound = captureSound
-        }
-        guard let sound else { return }
-        sound.stop()
-        sound.play()
-    }
-
-    private func loadBundledSound(named name: String) -> NSSound? {
         let url = Bundle.main.url(forResource: name, withExtension: "wav")
             ?? URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent()
                 .deletingLastPathComponent()
                 .deletingLastPathComponent()
                 .appendingPathComponent("assets/\(name).wav")
-        return NSSound(contentsOf: url, byReference: true)
+        do {
+            let player = try AVAudioPlayer(contentsOf: url)
+            player.volume = 1.0
+            player.prepareToPlay()
+            activePlayer = player
+            player.play()
+        } catch {
+            NSLog("raymarch: could not play \(name).wav: \(error)")
+        }
     }
 
     /// The recognized lines in reading order; nil when there is no image (the capture was cancelled).
