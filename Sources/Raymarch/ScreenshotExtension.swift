@@ -19,6 +19,7 @@ final class ScreenshotExtension: LauncherExtension {
     private var placeholder = "search screenshots"
     private var soundEnabled = true
     private var captureSound: NSSound?
+    private var screenSound: NSSound?
 
     private var entries: [ScreenshotEntry] = []
     private var thumbs: [String: NSImage] = [:]
@@ -90,12 +91,12 @@ final class ScreenshotExtension: LauncherExtension {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [self] in
             if let file = prepareSaveFile() {
                 shoot(["-x", file.path]) { [weak self] in
-                    Self.afterSavedCapture(file, owner: self)
+                    Self.afterSavedCapture(file, owner: self, fullScreen: true)
                 }
             } else {
                 // -c: to the clipboard; -x: no stock shutter sound (we play our own).
                 shoot(["-c", "-x"]) { [weak self] in
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.playCaptureSound() } }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.playCaptureSound(fullScreen: true) } }
                 }
             }
         }
@@ -147,12 +148,12 @@ final class ScreenshotExtension: LauncherExtension {
     /// Reads the saved screenshot off-main, puts its raw PNG (+ lazy TIFF) onto the general pasteboard
     /// (without `.fileURL` so `ClipboardMonitor` records it in `clipboard:history`), and indexes its OCR text
     /// in the background so it is immediately searchable in `screenshot:history`.
-    nonisolated private static func afterSavedCapture(_ file: URL, owner: ScreenshotExtension?) {
+    nonisolated private static func afterSavedCapture(_ file: URL, owner: ScreenshotExtension?, fullScreen: Bool = false) {
         guard let png = try? Data(contentsOf: file), !png.isEmpty else { return }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 owner?.writeImageToPasteboard(png)
-                owner?.playCaptureSound()
+                owner?.playCaptureSound(fullScreen: fullScreen)
                 owner?.indexSingleCapture(file)
             }
         }
@@ -527,20 +528,30 @@ final class ScreenshotExtension: LauncherExtension {
         playCaptureSound()
     }
 
-    private func playCaptureSound() {
+    private func playCaptureSound(fullScreen: Bool = false) {
         guard soundEnabled else { return }
-        if captureSound == nil {
-            let url = Bundle.main.url(forResource: "screenshot-capture", withExtension: "wav")
-                ?? URL(fileURLWithPath: #filePath)
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                    .appendingPathComponent("assets/screenshot-capture.wav")
-            captureSound = NSSound(contentsOf: url, byReference: true)
+        let name = fullScreen ? "screenshot-screen" : "screenshot-capture"
+        let sound: NSSound?
+        if fullScreen {
+            if screenSound == nil { screenSound = loadBundledSound(named: name) }
+            sound = screenSound
+        } else {
+            if captureSound == nil { captureSound = loadBundledSound(named: name) }
+            sound = captureSound
         }
-        guard let sound = captureSound else { return }
+        guard let sound else { return }
         sound.stop()
         sound.play()
+    }
+
+    private func loadBundledSound(named name: String) -> NSSound? {
+        let url = Bundle.main.url(forResource: name, withExtension: "wav")
+            ?? URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("assets/\(name).wav")
+        return NSSound(contentsOf: url, byReference: true)
     }
 
     /// The recognized lines in reading order; nil when there is no image (the capture was cancelled).

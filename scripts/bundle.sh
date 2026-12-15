@@ -28,7 +28,7 @@ BIN="$(swift build -c release --show-bin-path)/raymarch"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/raymarch"
-cp assets/Unicode-LICENSE.txt assets/Lua-LICENSE.txt assets/screenshot-capture.wav "$APP/Contents/Resources/"
+cp assets/Unicode-LICENSE.txt assets/Lua-LICENSE.txt assets/screenshot-capture.wav assets/screenshot-screen.wav "$APP/Contents/Resources/"
 cp -R plugins "$APP/Contents/Resources/"
 # Standalone Lua for user commands on Macs without a package manager.
 mkdir -p "$APP/Contents/Helpers"
