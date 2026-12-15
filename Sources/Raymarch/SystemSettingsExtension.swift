@@ -29,7 +29,7 @@ final class SystemSettingsExtension: LauncherExtension {
     }
 
     var commands: [Command] {
-        [Command(id: "search", title: "search", withText: { [unowned self] in host.show(mode, $0) }) { [unowned self] in host.present(mode, "") }]
+        [Command(id: "search", withText: { [unowned self] in host.show(mode, $0) }) { [unowned self] in host.present(mode, "") }]
     }
 
     func trail(for query: String) -> [PanelItem] {
@@ -39,17 +39,17 @@ final class SystemSettingsExtension: LauncherExtension {
 
     private var mode: PanelMode {
         PanelMode(name: Self.modeName, placeholder: "search system settings", search: { [unowned self] q in
-            guard let index else { return PanelResults([PanelItem(title: "Reading System Settings…", iconPath: nil, busy: true) {}]) }
+            guard let index else { return PanelResults([PanelItem(title: "Reading System Settings…", busy: true) {}]) }
             let text = q.trimmingCharacters(in: .whitespaces)
             // With nothing typed, list the panes.
             let shown = text.isEmpty ? index.entries.filter { $0.anchor == nil } : index.search(text, limit: 200)
             return PanelResults(shown.map { item($0, prefix: false) })
-        }, onClose: { [unowned self] in host.root("") })
+        }, onClose: host.backToRoot)
     }
 
     /// `prefix` marks the row as a setting in the main search; the command's own list has no need of it.
     private func item(_ e: SystemSettings.Entry, prefix: Bool) -> PanelItem {
-        PanelItem(title: (prefix ? "system: " : "") + e.title.lowercased().replacingOccurrences(of: " ", with: "_"), iconPath: nil,
+        PanelItem(title: (prefix ? "system: " : "") + e.title.lowercased().replacingOccurrences(of: " ", with: "_"),
                   symbol: symbols ? e.symbol ?? "gearshape" : nil,
                   kind: ItemKind(label: e.anchor == nil ? "System Settings" : e.pane), restoresFocus: false) {
             if let url = e.url { NSWorkspace.shared.open(url) }

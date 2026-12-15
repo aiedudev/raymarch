@@ -19,4 +19,10 @@ import Testing
         #expect(HerdrAgents.agents(listing: Data("nope".utf8)) == [])
         #expect(HerdrAgents.title(get: Data(#"{"title":"✳ Fix the build"}"#.utf8), app: "claude-code") == "Fix the build")
     }
+
+    @Test func agentCommandArguments() throws {
+        let input = ["address": "mini/t1", "text": "hello there"]
+        #expect(try LuaPlugin.call("herdr:agents", "send", input, as: [String].self) == ["send", "mini/t1", "hello there"])
+        #expect(HerdrAgents.rank("done") < HerdrAgents.rank("working"))
+    }
 }

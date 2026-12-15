@@ -50,6 +50,11 @@ if [ -z "${INSTALL_BRANCH:-}" ] && [ "$BRANCH" != "$MAIN" ] && git rev-parse -q 
   echo "install: $MAIN has $BRANCH" >&2
 fi
 
+# Integration can advance the vault gitlink without moving its checkout. Build the exact
+# committed dependency, and never replace a submodule's uncommitted source changes.
+git submodule foreach --quiet 'git diff --quiet && git diff --cached --quiet' || die "a submodule has uncommitted changes; commit them before installing"
+git submodule update --init || die "could not check out the committed submodules"
+
 DEST_DIR=${INSTALL_DIR:-$HOME/Applications}
 DEST="$DEST_DIR/Raymarch.app"
 STAGE=.build/stage

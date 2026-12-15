@@ -38,22 +38,17 @@ public enum WiFi {
     /// connected one comes first, then saved ones, then the rest. Each group is in order of signal in
     /// steps of 10 dBm, then of name, so the rows hold still from one scan to the next.
     public static func list(_ seen: [Network], known: Set<String>, current: String?) -> [Network] {
-        var best: [String: Network] = [:]
-        for n in seen where !n.ssid.isEmpty {
-            if let have = best[n.ssid], have.rssi >= n.rssi { continue }
-            best[n.ssid] = n
+        // Compute localized collation keys here and keep the original SSIDs for CoreWLAN.
+        let names = Set(seen.map(\.ssid)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        let ranks = Dictionary(uniqueKeysWithValues: names.enumerated().map { ($1, $0) })
+        var networks = seen
+        let input: [[String: Any]] = seen.enumerated().map { i, network in
+            networks[i].known = known.contains(network.ssid)
+            networks[i].current = network.ssid == current
+            return ["ssid": network.ssid.precomposedStringWithCanonicalMapping, "rssi": network.rssi,
+                    "known": networks[i].known, "current": networks[i].current, "nameOrder": ranks[network.ssid] ?? i]
         }
-        let all = best.values.map { n -> Network in
-            var n = n
-            n.known = known.contains(n.ssid)
-            n.current = n.ssid == current
-            return n
-        }
-        func rank(_ n: Network) -> (Int, Int, Int) { (n.current ? 0 : 1, n.known ? 0 : 1, -Int((Double(n.rssi) / 10).rounded(.down))) }
-        return all.sorted {
-            let a = rank($0), b = rank($1)
-            if a != b { return a < b }
-            return $0.ssid.localizedCaseInsensitiveCompare($1.ssid) == .orderedAscending
-        }
+        guard let order = try? LuaPlugin.call("wifi:join", "list", input, as: [Int].self) else { return [] }
+        return order.compactMap { $0 > 0 && $0 <= networks.count ? networks[$0 - 1] : nil }
     }
 }

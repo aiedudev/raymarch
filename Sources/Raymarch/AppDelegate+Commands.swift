@@ -22,9 +22,9 @@ extension AppDelegate {
             return PanelPrompt(host: extensionHost).fileMode("Choose the Passwords export", "In Passwords: File › Export All Passwords to File.",
                                                              types: ["csv"], button: "Import")
         }
-        // For looking at dictionary:search and dictionary:reverse, with --query.
+        // Preview word lookups with --query.
+        if CommandLine.arguments.contains("--synonyms") { return dictionary.synonymMode }
         if CommandLine.arguments.contains("--dictionary") { return dictionary.searchMode }
-        if CommandLine.arguments.contains("--reverse") { return dictionary.reverseMode }
         if CommandLine.arguments.contains("--symbols"), activeExtensions.contains(where: { $0 === symbols }) { return symbols.mode(.emoji) }
         if CommandLine.arguments.contains("--unicode"), activeExtensions.contains(where: { $0 === symbols }) { return symbols.mode(.unicode) }
         return CommandLine.arguments.contains("--clipboard") ? clipboard.mode : appsMode
@@ -34,24 +34,24 @@ extension AppDelegate {
 
     var commands: [Command] {
         let list = [
-            Command(id: "pick_color", title: "Pick Color") { [unowned self] in colorPicker.pick() },
-            Command(id: "color_history", title: "Color History") { [unowned self] in
+            Command(id: "pick_color", customTitle: "Pick Color") { [unowned self] in colorPicker.pick() },
+            Command(id: "color_history", customTitle: "Color History") { [unowned self] in
                 toggle(colorMode, named: "colors")
             },
-            Command(id: "macos:sleep", title: "macos:sleep") { Power.sleep() },
-            Command(id: "macos:restart", title: "macos:restart") { Power.restart() },
-            Command(id: "macos:shut_down", title: "macos:shut_down") { Power.shutDown() },
-            Command(id: "macos:empty_trash", title: "macos:empty_trash") { Trash.empty() },
-            Command(id: "macos:eject", title: "macos:eject", keepsOpen: true,
+            LuaAction.command("macos:sleep"),
+            LuaAction.command("macos:restart"),
+            LuaAction.command("macos:shut_down"),
+            LuaAction.command("macos:empty_trash"),
+            Command(id: "macos:eject", keepsOpen: true,
                     withText: { [unowned self] typed in diskEjector.open(query: typed) }) { [unowned self] in
                 diskEjector.open()
             },
-            Command(id: "macos:caffeinate", title: "macos:caffeinate", keepsOpen: true,
+            Command(id: "macos:caffeinate", keepsOpen: true,
                     stateSymbol: { (Caffeinate.isOn || Caffeinate.sleepDisabledByUs) ? "cup.and.heat.waves.fill" : nil },
                     stateTitle: { (Caffeinate.isOn || Caffeinate.sleepDisabledByUs) ? "macos:decaffeinate" : nil }) {
                 Caffeinate.toggle()
             },
-            Command(id: "macos:caffeinate_for", title: "macos:caffeinate_for", keepsOpen: true,
+            Command(id: "macos:caffeinate_for", keepsOpen: true,
                     stateSymbol: { Caffeinate.isOn ? "cup.and.heat.waves.fill" : nil },
                     withText: { [unowned self] typed in
                         if CaffeinateDuration.isIndefinite(typed) {
@@ -66,7 +66,7 @@ extension AppDelegate {
                     }) { [unowned self] in
                 panel.present(caffeinatePickerMode(lockScreen: false), query: "")
             },
-            Command(id: "macos:caffeinate_lock", title: "macos:caffeinate_lock", keepsOpen: true,
+            Command(id: "macos:caffeinate_lock", keepsOpen: true,
                     stateSymbol: { (Caffeinate.isOn && Caffeinate.isSystemOnly) ? "lock.fill" : nil },
                     withText: { [unowned self] typed in
                         if CaffeinateDuration.isIndefinite(typed) {
@@ -81,25 +81,57 @@ extension AppDelegate {
                     }) { [unowned self] in
                 panel.present(caffeinatePickerMode(lockScreen: true), query: "")
             },
-            Command(id: "macos:caffeinate_lid", title: "macos:caffeinate_lid", keepsOpen: true,
+            Command(id: "macos:caffeinate_lid", keepsOpen: true,
                     stateSymbol: { Caffeinate.allowLidClosed ? "checkmark.square" : nil }) {
                 Caffeinate.toggleLidClosed()
             },
-            Command(id: "macos:kill", title: "macos:kill", keepsOpen: true) { [unowned self] in
+            Command(id: "macos:kill", keepsOpen: true) { [unowned self] in
                 processMonitor.open(.kill)
             },
-            Command(id: "raymarch:dredge", title: "raymarch:dredge", keepsOpen: true, defaultSymbol: "tray.and.arrow.up") { [unowned self] in
+            Command(id: "raymarch:dredge", keepsOpen: true, defaultSymbol: "tray.and.arrow.up") { [unowned self] in
                 extensionHost.present(dredgeMode, "")
             },
-            Command(id: "macos:procs", title: "macos:procs", keepsOpen: true) { [unowned self] in
+            Command(id: "macos:procs", keepsOpen: true) { [unowned self] in
                 processMonitor.open(.procs)
             },
-            Command(id: "macos:ports", title: "macos:ports", keepsOpen: true) { [unowned self] in
+            Command(id: "macos:ports", keepsOpen: true) { [unowned self] in
                 processMonitor.open(.ports)
             },
         ]
-        let scripts = config.scripts.sorted { $0.key < $1.key }.map { scriptCommands.command($0.key, $0.value) }
-        return (list + activeExtensions.flatMap { $0.qualifiedCommands } + scripts).filter { !config.disabledCommands.contains($0.id) }
+        let builtins = (list + activeExtensions.flatMap { $0.qualifiedCommands }).map { command in
+            guard let script = luaScripts[command.id] else { return command }
+            return scriptCommands.command(command.id, script)
+        }
+        let scripts = (Array(config.scripts) + luaScripts.filter { $0.key.hasPrefix("lua:") }).sorted { $0.key < $1.key }.map { scriptCommands.command($0.key, $0.value) }
+        let groups = config.linkGroups.sorted { $0.key < $1.key }.map { id, group in
+            Command(id: LinkGroup.commandID(id), keepsOpen: true, defaultSymbol: "link") { [unowned self] in
+                showLinkGroup(id, group)
+            }
+        }
+        return (builtins + scripts + groups).filter { !config.disabledCommands.contains($0.id) }
+    }
+
+    /// Lists a link group's links; typing filters them by title or address, Enter opens one.
+    func showLinkGroup(_ id: String, _ group: LinkGroup) {
+        let links = group.links
+        extensionHost.show(PanelMode(name: "link-group-" + id, placeholder: "\(LinkGroup.commandID(id)) links", search: { q in
+            var shown = links
+            if !q.trimmingCharacters(in: .whitespaces).isEmpty {
+                shown = Fuzzy.rank(q, links, limit: .max, name: { "\($0.title) \(SavedLinks.name($0.url.absoluteString))" })
+            }
+            if shown.isEmpty {
+                return PanelResults([PanelItem(title: links.isEmpty ? "No links in this group" : "No link matches",
+                                               symbol: "link", keepsOpen: true) {}])
+            }
+            return PanelResults(count: shown.count) { i in
+                let link = shown[i]
+                return PanelItem(title: link.title, symbol: "link",
+                                 kind: ItemKind(label: SavedLinks.name(link.url.absoluteString), standalone: true),
+                                 restoresFocus: false) {
+                    NSWorkspace.shared.open(link.url)
+                }
+            }
+        }, onClose: extensionHost.backToRoot), "")
     }
 
     /// Picker for `macos:caffeinate_for` and `macos:caffeinate_lock`:
@@ -196,19 +228,11 @@ extension AppDelegate {
 
     /// Adds a command to commands.disabled in the config file, then reloads. Returns a message for the footer.
     func disableCommand(_ id: String) -> String {
-        guard let url = configURL, let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return "Couldn't read the config"
-        }
-        let ids = config.disabledCommands.union([id]).sorted()
-        let new = ConfigWriter.set(text, table: "commands", key: "disabled",
-                                   literal: "[" + ids.map(ConfigWriter.quote).joined(separator: ", ") + "]")
-        do {
-            _ = try Config.parse(new)
-            try new.write(to: url, atomically: true, encoding: .utf8)
-        } catch {
-            return "Couldn't save: \(error)"
-        }
-        reloadNow()
+        if let error = editConfig({ text in
+            let ids = config.disabledCommands.union([id]).sorted()
+            text = ConfigWriter.set(text, table: "commands", key: "disabled",
+                                       literal: "[" + ids.map(ConfigWriter.quote).joined(separator: ", ") + "]")
+        }) { return error }
         return "Disabled \(id)"
     }
 }

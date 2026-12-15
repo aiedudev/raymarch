@@ -3,6 +3,15 @@ import Testing
 @testable import RaymarchCore
 
 @Suite struct DownloadsTests {
+    @Test func locatorRevealPreservesFileName() throws {
+        let path = "/Users/test/Downloads/a #1 & b+100%?.zip"
+        let url = try #require(Downloads.locatorURL(for: path))
+        #expect(url.scheme == "locator")
+        #expect(url.host == "reveal")
+        #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == [URLQueryItem(name: "path", value: path)])
+        #expect(try Config.standard.extensions["downloads"]?.bool("use_locator") == false)
+    }
+
     @Test func lastIsTheOneAddedLast() {
         let now = Date()
         let entries = [Downloads.Entry(path: "/d/b.zip", added: now), Downloads.Entry(path: "/d/old.pdf", added: now - 60),
@@ -27,6 +36,17 @@ import Testing
         #expect(names == ["a.MOV", "b.mp4", "e.png", "f.heic"])
         #expect(try Config.standard.extensions["downloads"]?.strings("media_paths") == ["~/Movies", "~/Pictures"])
         #expect(Config.standard.commandHotkeys["downloads:show_last_media"] == (try KeyCombo(parsing: "alt+shift+f")))
+    }
+
+    @Test func downloadAndMediaTypes() {
+        for ext in ["crdownload", "DOWNLOAD", "Part", "partial", "opdownload"] {
+            #expect(Downloads.isPartial("/d/photo.jpg." + ext))
+        }
+        #expect(!Downloads.isPartial("/d/part"))
+        #expect(!Downloads.isPartial("/d/file.part.zip"))
+        #expect(Downloads.isMedia("/d/movie.MOV"))
+        #expect(Downloads.isMedia("/d/image.png"))
+        #expect(!Downloads.isMedia("/d/file.txt"))
     }
 
     @Test func entriesSkipHiddenAndPartial() throws {

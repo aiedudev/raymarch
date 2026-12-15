@@ -40,9 +40,9 @@ public enum CommandDescriptions {
         "taildrop:receive": "Receive files sent to this Mac over Tailscale with Taildrop",
 
         "pdf:open": "Find and open a PDF document; read a pdf file",
-        "dictionary:search": "Look up a word in the dictionary: its definition, meaning, synonyms and origin; thesaurus",
+        "words:synonym_search": "Find synonyms and similar words in the thesaurus and copy a word or phrase",
+        "words:dictionary": "Look up a word in the dictionary: its definition, meaning, synonyms and origin; thesaurus",
         "ai:ask": "Ask a local AI model (Qwen) a question and read its answer; chat, LLM, assistant",
-        "dictionary:reverse": "Reverse dictionary: describe a meaning and find the word for it",
         "system_settings:search": "Open a pane of System Settings; macOS preferences, control panel",
         "menu_bar:search": "Search and click the menu items of the front app; run a menu command",
         "keepassxc:search": "Search the KeePassXC password database and copy a password",
@@ -63,7 +63,7 @@ public enum CommandDescriptions {
         "passwords:audit": "Check passwords for weak, reused or leaked ones; security audit",
         "passwords:lock": "Lock the password manager vault",
 
-        "downloads:show_last": "Show the most recently downloaded file in Finder; latest download",
+        "downloads:show_last": "Show the most recently downloaded file; latest download",
         "downloads:show_last_media": "Show the most recently downloaded image or video",
 
         "ai:self_modify": "Ask an AI agent to change Raymarch itself; edit the launcher's code",
@@ -88,6 +88,7 @@ public enum CommandDescriptions {
         "screenshot:gallery": "View and browse saved screenshots in a gallery with live preview and OCR text search; copy old screenshots or their text back to the clipboard",
 
         "spotify:play_pause": "Play or pause the music in Spotify; toggle playback",
+        "spotify:ai": "Use AI to play a playlist for a mood, activity or genre. Put on ambient music, jazz for dinner, or beats to focus.",
         "steam:games": "Search and start the installed Steam games; play a game",
         "rex:agents": "Show the AI coding agents running in Rex terminals",
         "herdr:agents": "Show the AI coding agents running in Herdr terminals",

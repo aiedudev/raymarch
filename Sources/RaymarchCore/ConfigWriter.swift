@@ -12,6 +12,12 @@ public enum ConfigWriter {
     /// `[table]` (nil for the top of the file, before any table), or removes the key when `literal` is nil.
     /// A value spread over several lines (a long array) is replaced whole.
     public static func set(_ text: String, table: String?, key: String, literal: String?) -> String {
+        // Removing or changing a renamed command must also clear its old spelling.
+        var text = text
+        if let table, Config.commandTables.contains(where: { $0 + "." + $1 == table }),
+           let old = Config.wordCommands.first(where: { $0.value == key })?.key {
+            text = set(text, table: table, key: old, literal: nil)
+        }
         var lines = text.components(separatedBy: "\n")
         let line = literal.map { "\(tomlKey(key)) = \($0)" }
         let start: Int

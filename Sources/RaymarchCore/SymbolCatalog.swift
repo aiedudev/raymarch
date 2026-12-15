@@ -20,6 +20,26 @@ public enum SymbolSkinTone: String, CaseIterable, Sendable {
     }
 }
 
+extension SymbolData {
+    /// Expand the regular five-tone families emitted by generate-symbols.py in picker order.
+    static let emoji: String = {
+        var rows: [String] = []
+        for line in emojiPatterns.split(separator: "\n") {
+            guard line.contains("{code}") else { rows.append(String(line)); continue }
+            let fields = line.split(separator: "\t")
+            let keywords = fields.count > 2 ? fields[2].components(separatedBy: " | ") : []
+            for tone in SymbolSkinTone.allCases {
+                guard let scalar = tone.scalar else { continue }
+                let label = tone.rawValue + " skin tone"
+                let codes = fields[0].replacingOccurrences(of: "{code}", with: String(scalar, radix: 16, uppercase: true))
+                let name = fields[1].replacingOccurrences(of: "{tone}", with: label)
+                rows.append([codes, name, (keywords + [label]).sorted().joined(separator: " | ")].joined(separator: "\t"))
+            }
+        }
+        return rows.joined(separator: "\n")
+    }()
+}
+
 public struct SymbolPickerSettings {
     public let cellSize: Int
     public let skinTone: SymbolSkinTone

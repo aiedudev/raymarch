@@ -10,8 +10,10 @@ public enum Typewrite {
     /// One stroke per character. A line break is Return and a tab is Tab. Line breaks at the end
     /// are left out, so a copied line does not submit the form it is typed into.
     public static func strokes(_ text: String) -> [Stroke] {
-        var chars = Array(text)
-        while let last = chars.last, last.isNewline { chars.removeLast() }
-        return chars.map { $0.isNewline ? .key(36) : $0 == "\t" ? .key(48) : .text(String($0)) }
+        // Preserve Swift's extended grapheme boundaries, including CRLF and joined emoji.
+        let characters = text.map { String($0) }
+        guard let codes = try? LuaPlugin.call("clipboard:typewrite", "strokes", characters, as: [UInt16].self),
+              codes.count <= characters.count, codes.allSatisfy({ $0 == 0 || $0 == 36 || $0 == 48 }) else { return [] }
+        return zip(characters, codes).map { text, code in code == 0 ? .text(text) : .key(code) }
     }
 }

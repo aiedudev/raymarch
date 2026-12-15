@@ -14,6 +14,11 @@ extension LauncherPanel {
         let isCtrlG = combo.keyCode == KeyCombo.keyCodes["g"] && combo.modifiers == .control
         if !isCtrlG { pendingCtrlGAt = nil }
         let k = config.keybinds
+        if selected < results.count,
+           let action = results[selected].extraActions.first(where: { $0.shortcut == combo }) {
+            if !event.isARepeat { overlay = .none; action.run() }
+            return nil
+        }
         switch overlay {
         case .actions:
             let entries = shownEntries

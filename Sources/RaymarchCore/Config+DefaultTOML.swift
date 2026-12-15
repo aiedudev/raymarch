@@ -54,7 +54,7 @@ extension Config {
     # other matches: `import p` finds passwords:import. false = only in the order typed.
     any_word_order = true
     # Commands (by id) that are always listed last when text is typed, also when nothing matches, e.g.
-    # ["ai:self_modify", "dictionary:search", "menu_bar:search"]. Enter on one gives it the typed
+    # ["ai:self_modify", "words:dictionary", "menu_bar:search"]. Enter on one gives it the typed
     # text if it takes text: self_modify starts the agent on it, the others open with it as their search.
     # A script with an argument runs on the typed text, asking first if confirm = true.
     # A command the text matches stays in its place and is not listed twice. A command of an extension
@@ -221,8 +221,8 @@ extension Config {
     "clipboard:typewrite" = "keyboard"
     "symbols:emoji" = "face.smiling"
     "symbols:unicode" = "character.textbox"
-    "dictionary:search" = "book"
-    "dictionary:reverse" = "text.magnifyingglass"
+    "words:dictionary" = "book"
+    "words:synonym_search" = "text.book.closed"
     "raymarch:settings" = "gearshape"
     "raymarch:keybinds" = "keyboard"
     "raymarch:extensions" = "puzzlepiece.extension"
@@ -254,6 +254,7 @@ extension Config {
     "passwords:lock" = "lock"
     "pdf:open" = "doc.richtext"
     "spotify:play_pause" = "playpause"
+    "spotify:ai" = "music.note.list"
     "steam:games" = "gamecontroller"
     "transcribe:record" = "mic"
     "transcribe:record_send" = "return"
@@ -341,10 +342,11 @@ extension Config {
     file = ""                # empty = ~/.config/raymarch/snippets.toml
     placeholder = "search snippets"
 
-    # Dictionary: dictionary:search looks up what you type, or the selected word, in the macOS dictionaries.
+    # Dictionary: words:dictionary looks up what you type, or the selected word, in the macOS dictionaries.
     # For a misspelling or partial word, Enter opens a suggested spelling with its definitions.
     # The list has the definitions, the synonyms and the origin, with the part of speech short at the right
     # ("adj."); the pane beside it has the whole text of the selected one, with its examples.
+    # words:synonym_search lists individual synonyms from the thesaurus. Enter copies the selected word or phrase.
     # Names are as shown in Dictionary.app's settings; part of a name is enough.
     [extensions.dictionary]
     enabled = true
@@ -352,22 +354,7 @@ extension Config {
     thesaurus = ""       # empty = the first thesaurus found, e.g. "Oxford American Writer’s Thesaurus"
     placeholder = "define a word"
     use_typed = true     # its hotkey, pressed with text typed in the root search, looks up that text; false = the selected word
-    keep_open = true     # dictionary:search and dictionary:reverse stay open when focus moves to another window or app, so you can read while you work there; escape or the hotkey closes them. false = as close_on_focus_loss says
-    # dictionary:reverse finds a word from its meaning: "fear of small spaces" finds claustrophobia. A local
-    # embedding model compares the typed text with the definitions of each word. Needs an OpenAI-compatible
-    # embeddings server on this Mac, e.g. oMLX with EmbeddingGemma 2; nothing leaves the Mac. The first time
-    # it opens, each word of reverse_words that the dictionary has is embedded (50,000 words in about 90
-    # seconds; raymarch --index-words does it ahead). The vectors are kept in
-    # ~/Library/Caches/dev.raymarch.Raymarch/words.index, and made again when a setting below changes.
-    reverse = false
-    reverse_placeholder = "describe a word"
-    reverse_url = "http://127.0.0.1:8000/v1"   # the server; /embeddings is added
-    reverse_model = "embeddinggemma-2-bf16"
-    reverse_api_key = ""         # sent as a Bearer token; empty = none
-    reverse_dimensions = 256     # numbers in each vector: 128, 256, 512 or 768 with EmbeddingGemma; 0 = the model's own. Fewer is a smaller index
-    reverse_words = "/usr/share/dict/words"   # a file with a word on each line
-    reverse_limit = 30           # the most words shown
-
+    keep_open = true     # word lookups stay open when focus moves to another window or app, so you can read while you work there; escape or the hotkey closes them. false = as close_on_focus_loss says
     # Files: names from the Spotlight index, listed after apps and commands as you type. Each word typed
     # matches the start of a word in the name, so "inv 24" finds "Invoice-2024.pdf".
     [extensions.files]
@@ -414,7 +401,8 @@ extension Config {
     # While enabled, PDFs found by the files extension in the main search open in app too.
     [extensions.pdf]
     enabled = false
-    paths = ["~/Documents", "~/Downloads"]   # folders listed, with everything under them
+    paths = ["~/Documents", "~/Downloads"]   # folders listed, with everything under them; "~" for all
+    exclude = ["node_modules"]   # folder names skipped wherever they are
     app = "Preview"      # a name or path, as `open -a` takes it, e.g. "sioyek"; empty = the default app
     placeholder = "open a pdf"
 
@@ -476,12 +464,12 @@ extension Config {
 
     # Passwords: Raymarch's own password manager. Entries are sealed on disk (ChaCha20-Poly1305) with a key
     # that the master password opens; the key is kept in the macOS keychain, so the master password is
-    # asked for once on each device. passwords:search lists the entries; Enter pastes the password.
+    # asked for each unlock session. passwords:search lists the entries; Enter pastes the password.
     # cmd+return pastes the user name. passwords:username pastes the user name instead, and cmd+return the password. passwords:add makes an entry with a random password.
     # passwords:import lists three sources: a KeePassXC database (needs keepassxc-cli), a Proton Pass
     # export (Settings › Export, no passphrase) and the CSV of Apple Passwords (File › Export All Passwords
     # to File). An import done twice, or on two devices, adds nothing twice. passwords:lock forgets the key
-    # on this device.
+    # on this device. Keys are held only in memory, not saved for automatic unlocking.
     # Browser: passwords:browser_setup writes an extension for Chrome and browsers made from it, and shows
     # how to load it. On a login field the extension lists the logins of that site; a click fills one.
     # It asks this app through a socket that only your user can open; the key stays here. A login is
@@ -499,6 +487,9 @@ extension Config {
     clear_after = 30     # seconds until the copied password is cleared from the clipboard; 0 = never
     sync = true          # sync with your other devices through Tailscale
     port = 47821         # TCP port of the sync, the same on every device
+    unlock_days = 7      # the master password is asked once in this many days; the unlock lasts across sleep, screen lock and restarts (0 = until quit, key in memory only)
+    auto_lock_after = 0  # also lock after this many seconds of vault inactivity (30...86400); 0 = never
+    lock_on_sleep = false  # also lock on sleep, screen lock and a switch of user
     audit_plaintext = true  # passwords:audit shows the passwords in plain text, and asks for the master password each time it opens
     sync_interval = 300  # seconds between syncs; 0 = only when the vault is used
     browser = true       # answer the browser extension
@@ -509,7 +500,8 @@ extension Config {
     # A changed key works in a page after the page loads again. In the list of logins under a field:
     browser_next = ["down", "ctrl+n"]      # choose the next login
     browser_previous = ["up", "ctrl+p"]    # choose the previous login
-    browser_fill = ["return"]              # fill the chosen login; with none chosen the key goes to the page
+    browser_fill = ["cmd+return"]          # fill the chosen login, else the first one, also with no list shown. Not "return": forms send on it first
+    browser_confirm = false                # true = Touch ID for each login the browser reads or changes; false = only for a caller that is not a signed browser
     browser_close = ["escape"]             # close the list
     browser_open = ["alt+down"]            # in a login field: show the list again
     # On the bar that asks to save a login or to update its password:
@@ -521,7 +513,7 @@ extension Config {
     keepassxc_key_file = ""   # empty = none
     placeholder = "search passwords"
 
-    # Spotify: spotify:play_pause toggles playback. The first use asks for Automation permission.
+    # Spotify: play_pause toggles playback. spotify:ai accepts “play …” and uses extensions.ai when enabled.
     [extensions.spotify]
     enabled = false
 
@@ -557,6 +549,7 @@ extension Config {
     [extensions.downloads]
     enabled = false
     path = "~/Downloads"
+    use_locator = false  # Reveal the latest download in Locator when available. Media still uses Finder.
     media_paths = ["~/Movies", "~/Pictures"]   # folders searched, with everything under them; a Photos library is not searched
 
     # Wi-Fi: wifi:join lists the networks in range: the connected one first, then saved ones, then the
@@ -670,6 +663,14 @@ extension Config {
     # output = "show"
     # cwd = "~"
     # timeout = 10
+
+    # Group web links under one command. [link_groups.<id>] adds the command "<id>:search". It lists the
+    # group's links; type to filter them by title or address, and press Enter to open one.
+    # Each key is a link's title and its value the address. The id can use letters, digits, "_" and "-".
+    #
+    # [link_groups.work]
+    # "Issue tracker" = "https://tracker.example.com"
+    # "Build status" = "https://ci.example.com"
 
     # Shortcuts that open apps outside Raymarch are shown next to the app as key caps, so you learn them.
     # They are reminders only: Raymarch never registers them.

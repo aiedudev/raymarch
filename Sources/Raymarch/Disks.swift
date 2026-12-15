@@ -280,8 +280,8 @@ final class DiskEjectorController {
                             keepsOpen: true,
                             launchTitle: "Eject",
                             extraActions: [
-                                ("Force Eject \(vol.name)", [], { [unowned self] in ejectSingle(at: i, force: true) }),
-                                ("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([vol.url]) }),
+                                PanelAction(title: "Force Eject \(vol.name)") { [unowned self] in ejectSingle(at: i, force: true) },
+                                PanelAction(title: "Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([vol.url]) },
                             ]
                         ) { [unowned self] in
                             ejectSingle(at: i, force: false)
@@ -316,14 +316,14 @@ final class DiskEjectorController {
                     if matchesDisk || !matchingBlockers.isEmpty {
                         let shortReason = reason.count > 44 ? String(reason.prefix(43)) + "…" : reason
                         let killableForDisk = DiskEjector.killableBlockers(from: blockers, excludingPID: ProcessInfo.processInfo.processIdentifier)
-                        var diskExtra: [(title: String, keys: [String], run: () -> Void)] = []
+                        var diskExtra: [PanelAction] = []
                         if !killableForDisk.isEmpty {
-                            diskExtra.append(("Kill All Blockers (\(killableForDisk.count)) & Eject", [], { [unowned self] in
+                            diskExtra.append(PanelAction(title: "Kill All Blockers (\(killableForDisk.count)) & Eject") { [unowned self] in
                                 forceKillAllBlockers(killableForDisk, thenRetryDisk: i)
-                            }))
+                            })
                         }
-                        diskExtra.append(("Force Eject \(vol.name)", [], { [unowned self] in ejectSingle(at: i, force: true) }))
-                        diskExtra.append(("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([vol.url]) }))
+                        diskExtra.append(PanelAction(title: "Force Eject \(vol.name)") { [unowned self] in ejectSingle(at: i, force: true) })
+                        diskExtra.append(PanelAction(title: "Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([vol.url]) })
                         items.append(PanelItem(
                             title: "\(vol.name) — could not eject",
                             iconPath: nil,
@@ -375,7 +375,7 @@ final class DiskEjectorController {
                                 launchTitle: "Terminate & Retry",
                                 forceKill: { [unowned self] in killBlocker(blocker, signal: SIGKILL, diskIndex: i) },
                                 extraActions: [
-                                    ("Force Kill (SIGKILL) & Retry", [], { [unowned self] in killBlocker(blocker, signal: SIGKILL, diskIndex: i) }),
+                                    PanelAction(title: "Force Kill (SIGKILL) & Retry") { [unowned self] in killBlocker(blocker, signal: SIGKILL, diskIndex: i) },
                                 ]
                             ) { [unowned self] in
                                 killBlocker(blocker, signal: SIGTERM, diskIndex: i)

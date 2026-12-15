@@ -27,7 +27,7 @@ enum HotkeyTarget: Hashable {
 struct PanelItem {
     let title: String
     /// A file whose Finder icon is shown.
-    let iconPath: String?
+    var iconPath: String? = nil
     /// Shown when there is no icon path: an SF Symbol name or short text.
     var symbol: String? = nil
     /// A ready-made icon, e.g. a color swatch; used when there is no icon path.
@@ -87,14 +87,28 @@ struct PanelItem {
     var launchTitle = "Open"
     /// What the force_quit keybind and the Force Kill menu action do for a process.
     var forceKill: (() -> Void)? = nil
-    /// Extra mode-specific entries appended to the Actions menu (⌘K).
-    var extraActions: [(title: String, keys: [String], run: () -> Void)] = []
+    /// Context actions offered in ⌘K and through their own shortcuts.
+    var extraActions: [PanelAction] = []
     /// Expand / collapse callbacks triggered by `→` / `Ctrl+L` and `←` / `Ctrl+H` on grouped rows.
     var onExpand: (() -> Void)? = nil
     var onCollapse: (() -> Void)? = nil
     /// Larger preview callback triggered by `Ctrl+Enter` (e.g. zoomable image preview in `clipboard:history`).
     var onQuickPreview: (() -> Void)? = nil
     let action: () -> Void
+}
+
+struct PanelAction {
+    let title: String
+    let shortcut: KeyCombo?
+    let keys: [String]
+    let run: () -> Void
+
+    init(title: String, shortcut: KeyCombo? = nil, keys: [String]? = nil, run: @escaping () -> Void) {
+        self.title = title
+        self.shortcut = shortcut
+        self.keys = keys ?? (shortcut?.symbols ?? [])
+        self.run = run
+    }
 }
 
 /// What the pane beside the list shows for the selected item, in modes that have one.

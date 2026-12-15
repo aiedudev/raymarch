@@ -51,11 +51,11 @@ final class SnippetsExtension: LauncherExtension {
 
     var commands: [Command] {
         [
-            Command(id: "search", title: "search", keepsOpen: true) { [unowned self] in
+            Command(id: "search", keepsOpen: true) { [unowned self] in
                 reloadFromDisk()
                 host.present(searchMode, "")
             },
-            Command(id: "create", title: "create", keepsOpen: true) { [unowned self] in
+            Command(id: "create", keepsOpen: true) { [unowned self] in
                 reloadFromDisk()
                 openEditor(snippet: nil, returnToSearch: false)
             },
@@ -184,10 +184,10 @@ final class SnippetsExtension: LauncherExtension {
             copy: (title: "Copy Snippet", run: { [unowned self] in copyExpanded(snippet) }),
             launchTitle: "Paste Snippet",
             extraActions: [
-                (title: "Edit Snippet", keys: [], run: { [unowned self] in openEditor(snippet: snippet, returnToSearch: true) }),
-                (title: "New Snippet", keys: [], run: { [unowned self] in openEditor(snippet: nil, returnToSearch: true) }),
-                (title: "Delete Snippet", keys: [], run: { [unowned self] in delete(snippet) }),
-                (title: "Open snippets.toml", keys: [], run: { [unowned self] in openInEditor() }),
+                PanelAction(title: "Edit Snippet") { [unowned self] in openEditor(snippet: snippet, returnToSearch: true) },
+                PanelAction(title: "New Snippet") { [unowned self] in openEditor(snippet: nil, returnToSearch: true) },
+                PanelAction(title: "Delete Snippet") { [unowned self] in delete(snippet) },
+                PanelAction(title: "Open snippets.toml") { [unowned self] in openInEditor() },
             ]
         ) { [unowned self] in
             pasteExpanded(snippet)

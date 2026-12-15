@@ -47,10 +47,10 @@ final class ScreenshotExtension: LauncherExtension {
     }
 
     var commands: [Command] {
-        [Command(id: "screen", title: "screen") { [unowned self] in screen() },
-         Command(id: "area", title: "area") { [unowned self] in area() },
-         Command(id: "ocr", title: "ocr") { [unowned self] in ocr() },
-         Command(id: "gallery", title: "gallery") { [unowned self] in openHistory() }]
+        [Command(id: "screen") { [unowned self] in screen() },
+         Command(id: "area") { [unowned self] in area() },
+         Command(id: "ocr") { [unowned self] in ocr() },
+         Command(id: "gallery") { [unowned self] in openHistory() }]
     }
 
     private static var asked = false
@@ -368,18 +368,18 @@ final class ScreenshotExtension: LauncherExtension {
                     copy: ("Copy", { [unowned self] in copyScreenshot(entry) }),
                     launchTitle: "Large Preview",
                     extraActions: [
-                        ("Copy Image", [], { [unowned self] in
+                        PanelAction(title: "Copy Image") { [unowned self] in
                             copyScreenshot(entry)
                             host.present(historyMode, "")
-                        }),
-                        ("Copy Text (OCR)", [], { [unowned self] in copyScreenshotText(entry) }),
-                        ("Reveal in Finder", [], { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) }),
-                        ("Move to Trash", [], { [unowned self] in
+                        },
+                        PanelAction(title: "Copy Text (OCR)") { [unowned self] in copyScreenshotText(entry) },
+                        PanelAction(title: "Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) },
+                        PanelAction(title: "Move to Trash") { [unowned self] in
                             try? FileManager.default.trashItem(at: entry.url, resultingItemURL: nil)
                             reloadEntries()
                             host.refresh("screenshots")
-                        }),
-                        ("Clear OCR Cache", [], { [unowned self] in clearOCRCache() }),
+                        },
+                        PanelAction(title: "Clear OCR Cache") { [unowned self] in clearOCRCache() },
                     ],
                     onQuickPreview: { [unowned self] in openImagePreview(entry) }
                 ) { [unowned self] in

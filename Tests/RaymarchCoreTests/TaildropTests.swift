@@ -16,4 +16,10 @@ import Testing
         #expect(!t[2].online && t[2].note.hasPrefix("offline"))
         #expect(Taildrop.targets(fromListing: "") == [])
     }
+
+    @Test func sendsFilesAsSeparateArguments() {
+        #expect(Taildrop.arguments(paths: ["/a b", "/c"], name: "mini") ==
+                ["file", "cp", "--update-interval=0", "/a b", "/c", "mini:"])
+        #expect(Taildrop.arguments(paths: [], name: "mini").isEmpty)
+    }
 }

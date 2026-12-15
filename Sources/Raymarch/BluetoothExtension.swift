@@ -36,7 +36,7 @@ final class BluetoothExtension: LauncherExtension {
     }
 
     var commands: [Command] {
-        [Command(id: "devices", title: "devices", keepsOpen: true) { [unowned self] in open() }]
+        [Command(id: "devices", keepsOpen: true) { [unowned self] in open() }]
     }
 
     private func open() {
@@ -76,7 +76,7 @@ final class BluetoothExtension: LauncherExtension {
     }
 
     private func message(_ title: String, symbol: String? = nil, busy: Bool = false) -> PanelItem {
-        PanelItem(title: title, iconPath: nil, symbol: symbol, keepsOpen: true, busy: busy) {}
+        PanelItem(title: title, symbol: symbol, keepsOpen: true, busy: busy) {}
     }
 
     private func row(_ device: Bluetooth.Device) -> PanelItem {
@@ -88,7 +88,7 @@ final class BluetoothExtension: LauncherExtension {
             label += " · \(battery)"
         }
         if let failure { label = "\(failure) · \(label)" }
-        return PanelItem(title: device.name, iconPath: nil, symbol: failure == nil ? device.symbol : "xmark.octagon",
+        return PanelItem(title: device.name, symbol: failure == nil ? device.symbol : "xmark.octagon",
                          kind: ItemKind(label: label, standalone: true), keepsOpen: true, busy: busy) { [unowned self] in
             load(changing: device)
         }

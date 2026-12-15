@@ -2,7 +2,7 @@ import Foundation
 
 /// The Steam games installed in Steam's libraries, for the steam extension.
 public enum Steam {
-    public struct Game: Equatable, Sendable {
+    public struct Game: Decodable, Equatable, Sendable {
         public let appID: String
         public let name: String
         /// The game's folder, under the library's steamapps/common.
@@ -13,22 +13,16 @@ public enum Steam {
             self.folder = folder
         }
         /// Starts the game through Steam.
-        public var launchURL: URL { URL(string: "steam://rungameid/\(appID)")! }
+        public var launchURL: URL? {
+            guard let raw = try? LuaPlugin.call("steam:games", "launch", appID, as: String.self),
+                  let url = URL(string: raw), url.scheme == "steam", url.host == "rungameid",
+                  url.path == "/" + appID else { return nil }
+            return url
+        }
     }
 
-    /// Installed by Steam beside games; not a game.
-    static let notGames: Set<String> = ["228980"]
-
-    /// The quoted value of every "key" in a Valve key-value file (.vdf, .acf), in file order.
     public static func values(_ key: String, in text: String) -> [String] {
-        var found: [String] = []
-        for line in text.split(whereSeparator: \.isNewline) {
-            let parts = line.split(separator: "\"", omittingEmptySubsequences: false)
-            // "key"<tab>"value" splits into ["", key, tabs, value, ""].
-            guard parts.count >= 5, parts[1].lowercased() == key.lowercased() else { continue }
-            found.append(parts[3].replacingOccurrences(of: "\\\\", with: "\\"))
-        }
-        return found
+        (try? LuaPlugin.call("steam:games", "values", ["raw": text, "key": key], as: [String].self)) ?? []
     }
 
     /// The libraries: Steam's own folder, then each one in steamapps/libraryfolders.vdf, once each.
@@ -40,10 +34,7 @@ public enum Steam {
 
     /// A game from the text of an appmanifest_<id>.acf; nil when it has no id or name.
     public static func game(manifest text: String, library: String) -> Game? {
-        guard let id = values("appid", in: text).first, let name = values("name", in: text).first,
-              !id.isEmpty, !name.isEmpty, !notGames.contains(id) else { return nil }
-        let dir = values("installdir", in: text).first ?? name
-        return Game(appID: id, name: name, folder: library + "/steamapps/common/" + dir)
+        try? LuaPlugin.call("steam:games", "game", ["raw": text, "library": library], as: Game?.self)
     }
 
     /// Every game installed in the libraries, by name.

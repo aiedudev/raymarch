@@ -71,6 +71,26 @@ import Testing
         }
     }
 
+    @Test func singleWordsAndConversions() {
+        #expect(ask("TODAY") == ask("today"))
+        #expect(ask("  Tomorrow?! ") == ask("tomorrow"))
+        #expect(ask("xmas") == ask("christmas"))
+        #expect(NaturalCalc.evaluate("12/25/2026", now: now, calendar: calendar, locale: locale)?.kind == .date)
+        #expect(ask("5km\tto\tmi") == "3.10686 mi")
+        #expect(NaturalCalc.wantsRates("$100\u{a0}in\u{a0}eur"))
+        #expect(!NaturalCalc.wantsRates("eur"))
+    }
+
+    @Test func nestedOffsetsAndRepeatedConnectors() {
+        #expect(ask("1 day before 2 days after today") == ask("tomorrow"))
+        #expect(ask("today plus 2 weeks minus 1 day") == ask("13 days from now"))
+        #expect(ask("3h ago") == ask("3 hours ago"))
+        #expect(ask("notes + 9999999999999999999999 years") == nil)
+        // Pasted prose and lists should not recursively parse every combination of splits.
+        #expect(ask(String(repeating: "mail from ", count: 32) + "alex") == nil)
+        #expect(ask(String(repeating: "notes + ", count: 32) + "calendar") == nil)
+    }
+
     @Test func parsesRates() {
         let json = #"{"result":"success","base_code":"USD","time_last_update_unix":1796428800,"rates":{"USD":1,"EUR":0.9}}"#
         #expect(CurrencyRates.parse(Data(json.utf8))?.rates["EUR"] == 0.9)

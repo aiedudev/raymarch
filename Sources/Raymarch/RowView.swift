@@ -19,6 +19,8 @@ final class LineCache {
     private var attributes: [CFDictionary] = []
     private var lines: [Key: Line] = [:]
 
+    func clear() { lines.removeAll() }
+
     func addStyle(font: NSFont, color: NSColor) -> Int {
         attributes.append([kCTFontAttributeName as String: font,
                            kCTForegroundColorAttributeName as String: color.cgColor] as CFDictionary)
@@ -100,6 +102,41 @@ final class RowStyle {
     let titleBaseline: CGFloat, kindBaseline: CGFloat
     let caps: Keycaps
     let spinnerAppearance: NSAppearance?
+
+    /// Most rows share the same few right edges. Keep their pixels across scrolling and
+    /// reordering. A rebuild replaces the style, and a change of display drops the pixels.
+    private struct RightKey: Hashable {
+        let kind: String
+        let accent: Bool
+        let kindWidth: CGFloat
+        let keys: [String]
+        let badge: ObjectIdentifier?
+        let width: CGFloat
+    }
+    private var rightImages: [RightKey: (badge: CGImage?, pixels: CGImage)] = [:]
+    private var rightBytes = 0
+
+    func clearImages() {
+        rightImages.removeAll(keepingCapacity: true)
+        rightBytes = 0
+    }
+
+    func rightImage(_ c: RowContent, width: CGFloat, draw: () -> CGImage?) -> CGImage? {
+        // Only share the repeated app and command labels. One-off labels like file paths
+        // and usernames would just displace these and stay in memory after their rows left.
+        guard c.kind == ItemKind.application.label || c.kind == ItemKind.command.label else { return draw() }
+        let key = RightKey(kind: c.kind, accent: c.kindAccent, kindWidth: c.kindWidth, keys: c.keys,
+                           badge: c.badge.map(ObjectIdentifier.init), width: width)
+        if let hit = rightImages[key] { return hit.pixels }
+        guard let image = draw() else { return nil }
+        let cost = image.width * image.height * 4, limit = 2 * 1024 * 1024
+        guard cost <= limit else { return image }
+        if rightBytes + cost > limit { clearImages() }
+        // Keep the badge alive as long as its identity is in the key.
+        rightImages[key] = (c.badge, image)
+        rightBytes += cost
+        return image
+    }
 
     init(_ a: Config.Appearance, font: NSFont, titleHeight: CGFloat) {
         rowHeight = a.rowHeight
@@ -194,8 +231,11 @@ final class RowView: NSView {
         let busyChanged = new.busy != content.busy
         content = new
         stale = true
-        needsDisplay = true
         if busyChanged { setSpinning(new.busy) }
+        // The row is already in its final slot. Update its two layers directly, as we do
+        // when prewarming, without asking AppKit to invalidate each view in the window.
+        updateLayer()
+        if stale { needsDisplay = true }
     }
 
     private func setSpinning(_ on: Bool) {
@@ -408,7 +448,7 @@ final class RowView: NSView {
         }
 
         let rightWidth = bounds.width - l.rightX
-        guard rightWidth > 0 else {
+        guard rightWidth > 0, l.kind != nil || !content.keys.isEmpty else {
             right?.isHidden = true
             return
         }
@@ -420,13 +460,17 @@ final class RowView: NSView {
             self.right = made
             return made
         }()
-        right.isHidden = false
-        right.contentsScale = scale
-        right.frame = CGRect(x: l.rightX, y: 0, width: rightWidth, height: height)
-        right.contents = Self.pixels(width: rightWidth, height: height, scale: scale, space: space) { ctx in
-            ctx.translateBy(x: -l.rightX, y: 0)
-            drawRight(l, in: ctx)
+        let image = style.rightImage(content, width: bounds.width) {
+            Self.pixels(width: rightWidth, height: height, scale: scale, space: space) { ctx in
+                ctx.translateBy(x: -l.rightX, y: 0)
+                drawRight(l, in: ctx)
+            }
         }
+        if right.isHidden { right.isHidden = false }
+        if right.contentsScale != scale { right.contentsScale = scale }
+        let frame = CGRect(x: l.rightX, y: 0, width: rightWidth, height: height)
+        if right.frame != frame { right.frame = frame }
+        if right.contents as AnyObject? !== image { right.contents = image }
     }
 
     /// A patch of pixels `width` by `height` points drawn by `draw`, with the origin at its top left.

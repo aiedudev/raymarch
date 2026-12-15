@@ -14,6 +14,7 @@ extension AppDelegate {
 
     /// Re-reads the config even if the file looks unchanged, and applies it.
     func reloadNow() {
+        reloadLua()
         configModified = nil
         if reloadConfig() { applyConfig() }
         rescan()
@@ -34,14 +35,34 @@ extension AppDelegate {
     /// live_reload: applies the config as soon as it is saved, redrawing the launcher if it is open.
     /// Watches the directory, since editors often replace the file instead of writing into it.
     func watchConfig() {
-        guard config.liveReload, let dir = configURL?.resolvingSymlinksInPath().deletingLastPathComponent().path else {
+        guard config.liveReload, let configURL else {
             configWatcher = nil
             return
         }
-        guard configWatcher?.paths != [dir] else { return }
-        configWatcher = DirectoryWatcher(paths: [dir], latency: 0.1) { [weak self] in
-            guard let self, reloadConfig() else { return }
+        // A symlinked config.toml and its sibling commands folder can have different parents.
+        let paths = Set([configURL, configURL.resolvingSymlinksInPath()].map {
+            $0.deletingLastPathComponent().resolvingSymlinksInPath().path
+        }).sorted()
+        guard configWatcher?.paths != paths else { return }
+        configWatcher = DirectoryWatcher(paths: paths, latency: 0.1) { [weak self] in
+            guard let self else { return }
+            reloadLua()
+            guard reloadConfig() else { return }
             applyConfig()
+            if panel.isVisible { panel.reloadResults() }
+        }
+    }
+
+    func reloadLua() {
+        guard let configURL else { return }
+        luaLoad?.cancel()
+        luaLoad = Task { [weak self] in
+            let loaded = await Task.detached(priority: .utility) { LuaCommands(configURL: configURL) }.value
+            guard !Task.isCancelled, let self else { return }
+            for error in loaded.errors { NSLog("raymarch: Lua: \(error)") }
+            guard luaScripts != loaded.scripts else { return }
+            luaScripts = loaded.scripts
+            catalogStore = nil
             if panel.isVisible { panel.reloadResults() }
         }
     }

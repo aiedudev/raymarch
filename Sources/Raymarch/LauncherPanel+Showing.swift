@@ -4,6 +4,21 @@ import RaymarchCore
 extension LauncherPanel {
     // MARK: Showing
 
+    func clearSensitiveState(replacingWith replacement: PanelMode) {
+        dismiss(restoreFocus: false)
+        mode = replacement
+        field.stringValue = ""
+        secretField.stringValue = ""
+        query = ""
+        results = .empty
+        selected = 0
+        offset = 0
+        detailView.clearSensitiveState()
+        for row in rows { row.show(RowContent()) }
+        style?.lines.clear()
+        style?.clearImages()
+    }
+
     /// Shows the panel in `mode`, starting with `query` typed (and selected, so typing replaces it).
     /// `selectQuery` false leaves the caret after a prefilled query instead, e.g. "brew install ".
     func present(_ mode: PanelMode, query: String = "", selectQuery: Bool = true) {
@@ -49,10 +64,6 @@ extension LauncherPanel {
             if AXIsProcessTrusted() {
                 let me = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
                 AXUIElementSetAttributeValue(me, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                let front = NSWorkspace.shared.frontmostApplication
-                NSLog("raymarch: frontmost after opening: \(front?.localizedName ?? "none")")
             }
         }
         if let editor = customView as? SnippetEditorView {

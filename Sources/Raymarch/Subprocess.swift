@@ -64,4 +64,36 @@ enum Subprocess {
             }
         }
     }
+
+    struct Output: Sendable {
+        let code: Int32
+        let stdout: String
+        let stderr: String
+    }
+
+    /// Keep diagnostics separate from the tool's output. Optional input goes only to stdin.
+    static func capture(_ exe: String, _ args: [String], input: Data? = nil) async -> Output {
+        return await Task.detached(priority: .userInitiated) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: exe)
+            p.arguments = args
+            let stdin = input.map { _ in Pipe() }
+            let out = Pipe(), err = Pipe()
+            if let stdin { p.standardInput = stdin } else { p.standardInput = FileHandle.nullDevice }
+            p.standardOutput = out
+            p.standardError = err
+            do { try p.run() } catch { return Subprocess.Output(code: -1, stdout: "", stderr: error.localizedDescription) }
+            if let input, let writer = stdin?.fileHandleForWriting {
+                writer.write(input)
+                try? writer.close()
+            }
+            // Read both pipes before waiting, so a full pipe can't stall the process.
+            async let stdout = out.fileHandleForReading.readDataToEndOfFile()
+            let stderr = err.fileHandleForReading.readDataToEndOfFile()
+            let data = await stdout
+            p.waitUntilExit()
+            return Subprocess.Output(code: p.terminationStatus, stdout: String(decoding: data, as: UTF8.self),
+                          stderr: String(decoding: stderr, as: UTF8.self))
+        }.value
+    }
 }

@@ -79,23 +79,23 @@ final class RaymarchExtension: LauncherExtension {
     }
 
     var commands: [Command] {
-        var all = [Command(id: "self_modify", title: "self_modify", keepsOpen: true,
+        var all = [Command(id: "self_modify", keepsOpen: true,
                            withText: { [unowned self] in startSelfModify($0) }, scope: "ai") { [unowned self] in
             selfModifyError = nil
             host.present(selfModifyMode, "")
          },
-         Command(id: "close_self_modify", title: "close_self_modify", scope: "ai") { [unowned self] in closeSelfModify() },
-         Command(id: "restart", title: "restart") { Self.restartApp() },
-         Command(id: "self_update", title: "self_update", keepsOpen: true) { [unowned self] in
+         Command(id: "close_self_modify", scope: "ai") { [unowned self] in closeSelfModify() },
+         Command(id: "restart") { Self.restartApp() },
+         Command(id: "self_update", keepsOpen: true) { [unowned self] in
             update.start()
             host.root("")
          },
-         Command(id: "pick_icon", title: "pick_icon", keepsOpen: true) { [unowned self] in host.present(iconMode, "") },
-         Command(id: "pick_agent", title: "pick_agent", keepsOpen: true, scope: "ai") { [unowned self] in host.present(agentPickerMode(returnTo: nil), "") },
-         Command(id: "usage", title: "usage", keepsOpen: true) { [unowned self] in host.present(usageMode, "") },
-         Command(id: "settings", title: "settings", keepsOpen: true) { [unowned self] in host.present(listMode(.settings), "") },
-         Command(id: "keybinds", title: "keybinds", keepsOpen: true) { [unowned self] in host.present(listMode(.keybinds), "") },
-         Command(id: "extensions", title: "extensions", keepsOpen: true) { [unowned self] in host.present(listMode(.extensions), "") }]
+         Command(id: "pick_icon", keepsOpen: true) { [unowned self] in host.present(iconMode, "") },
+         Command(id: "pick_agent", keepsOpen: true, scope: "ai") { [unowned self] in host.present(agentPickerMode(returnTo: nil), "") },
+         Command(id: "usage", keepsOpen: true) { [unowned self] in host.present(usageMode, "") },
+         Command(id: "settings", keepsOpen: true) { [unowned self] in host.present(listMode(.settings), "") },
+         Command(id: "keybinds", keepsOpen: true) { [unowned self] in host.present(listMode(.keybinds), "") },
+         Command(id: "extensions", keepsOpen: true) { [unowned self] in host.present(listMode(.extensions), "") }]
         all.removeAll { ($0.id == "settings" && !showSettings) || ($0.id == "keybinds" && !showKeybinds)
             || ($0.id == "extensions" && !showExtensions) }
         return all
@@ -103,7 +103,7 @@ final class RaymarchExtension: LauncherExtension {
 
     /// Every command and how many times it was run, the most used first.
     var usageMode: PanelMode {
-        PanelMode(name: "raymarch-usage", placeholder: "command usage") { [unowned self] q in
+        PanelMode(name: "raymarch-usage", placeholder: "command usage", search: { [unowned self] q in
             let all = host.catalog()
             var rows: [(id: String, name: String, uses: Int)] = []
             for (key, name) in zip(all.keys, all.names) where key.hasPrefix("command:") {
@@ -115,12 +115,10 @@ final class RaymarchExtension: LauncherExtension {
             return PanelResults(count: shown.count) { [unowned self] i in
                 let r = shown[i]
                 let label = r.uses == 0 ? "Not used" : r.uses == 1 ? "1 use" : "\(r.uses) uses"
-                return PanelItem(title: r.name, iconPath: nil, symbol: host.symbol(r.id, "command"),
+                return PanelItem(title: r.name, symbol: host.symbol(r.id, "command"),
                                  kind: ItemKind(label: label, standalone: true), keepsOpen: true) { [unowned self] in host.root(r.name) }
             }
-        } onClose: { [unowned self] in
-            host.root("")
-        }
+        }, onClose: host.backToRoot)
     }
 
     /// Quits, then opens Raymarch again once this process has exited.
@@ -142,11 +140,11 @@ final class RaymarchExtension: LauncherExtension {
         let log = { _ = NSWorkspace.shared.open(SelfUpdate.log) }
         switch state {
         case .running(let s):
-            return [PanelItem(title: "Updating Raymarch: \(s)", iconPath: nil, kind: kind, working: true, action: log)]
+            return [PanelItem(title: "Updating Raymarch: \(s)", kind: kind, working: true, action: log)]
         case .done(let s):
-            return [PanelItem(title: s, iconPath: nil, symbol: "checkmark.circle", kind: kind, action: log)]
+            return [PanelItem(title: s, symbol: "checkmark.circle", kind: kind, action: log)]
         case .failed(let s):
-            return [PanelItem(title: "Update failed: \(s)", iconPath: nil, symbol: "xmark.octagon", kind: kind, action: log)]
+            return [PanelItem(title: "Update failed: \(s)", symbol: "xmark.octagon", kind: kind, action: log)]
         }
     }
 
@@ -258,7 +256,7 @@ final class RaymarchExtension: LauncherExtension {
                 }
             }
             return PanelResults(rows)
-        }, onClose: { [unowned self] in host.root("") })
+        }, onClose: host.backToRoot)
     }
 
     /// Starts the agent in a new Rex session in Raymarch's source, then goes back to the root search,
@@ -336,10 +334,10 @@ final class RaymarchExtension: LauncherExtension {
             let points = (host.iconPoints)()
             var note: [PanelItem] = []
             if let style = iconInstalling {
-                note = [PanelItem(title: "Building Raymarch with \(style)", iconPath: nil, kind: ItemKind(label: "Install", standalone: true),
+                note = [PanelItem(title: "Building Raymarch with \(style)", kind: ItemKind(label: "Install", standalone: true),
                                   keepsOpen: true, working: true) {}]
             } else if let e = iconError {
-                note = [PanelItem(title: e, iconPath: nil, symbol: "xmark.octagon", kind: ItemKind(label: "Open Log", standalone: true)) {
+                note = [PanelItem(title: e, symbol: "xmark.octagon", kind: ItemKind(label: "Open Log", standalone: true)) {
                     _ = NSWorkspace.shared.open(Self.installLog)
                 }]
             }
@@ -347,14 +345,14 @@ final class RaymarchExtension: LauncherExtension {
                 var shown = icon
                 shown.style = styles[i]
                 let current = styles[i] == icon.style
-                return PanelItem(title: styles[i].rawValue, iconPath: nil, image: iconThumb(shown, points: points),
+                return PanelItem(title: styles[i].rawValue, image: iconThumb(shown, points: points),
                                  kind: current ? ItemKind(label: "Current", standalone: true) : nil, keepsOpen: true,
                                  detail: { [unowned self] in iconDetail(shown, current: current) }) { [unowned self] in
                     pickIcon(styles[i], current: current)
                 }
             }
             return PanelResults(count: styles.count + note.count) { i in i < note.count ? note[i] : rows[i - note.count] }
-        }, onClose: { [unowned self] in host.root("") }, showsDetail: true)
+        }, onClose: host.backToRoot, showsDetail: true)
     }
 
     /// The style a build is under way for, and why the last build failed.
@@ -457,14 +455,12 @@ final class RaymarchExtension: LauncherExtension {
             return PanelResults(count: shown.count) { [unowned self] i in
                 which == .extensions ? row(shown[i], title: name(shown[i]), detail: extensionDetail) : row(shown[i])
             }
-        }, onClose: { [unowned self] in
-            host.root("")
-        }, showsDetail: true, toggles: which == .extensions)
+        }, onClose: host.backToRoot, showsDetail: true, toggles: which == .extensions)
     }
 
     /// A setting in the list: Enter flips a true/false one and opens the editor for any other.
     private func row(_ s: Setting, title: String? = nil, detail: ((Setting) -> PanelDetail)? = nil) -> PanelItem {
-        PanelItem(title: title ?? s.path, iconPath: nil, symbol: symbol(s), image: swatch(s),
+        PanelItem(title: title ?? s.path, symbol: symbol(s), image: swatch(s),
                   kind: ItemKind(label: SettingsCatalog.display(s.value), standalone: true), keepsOpen: true,
                   detail: { [unowned self] in (detail ?? self.detail)(s) }) { [unowned self] in
             if let on = s.value.bool {
@@ -531,7 +527,7 @@ final class RaymarchExtension: LauncherExtension {
             if shown.isEmpty { return [message("No choice matches \u{201C}\(q)\u{201D}: pick \(options.joined(separator: ", "))")] }
             return shown.map { c in
                 let current = s.value.string == c
-                return PanelItem(title: c, iconPath: nil, symbol: current ? "checkmark.circle.fill" : "circle",
+                return PanelItem(title: c, symbol: current ? "checkmark.circle.fill" : "circle",
                                  kind: current ? ItemKind(label: "Current", standalone: true) : nil, keepsOpen: true,
                                  detail: { [unowned self] in detail(s) }) { [unowned self] in
                     current ? back() : commit(s, literal: SettingsCatalog.literal(.string(c)))
@@ -578,7 +574,7 @@ final class RaymarchExtension: LauncherExtension {
                 return [message(q.trimmingCharacters(in: .whitespaces).isEmpty ? "Type a \(s.typeName)" : "Not a \(s.typeName): \(q)")]
             }
             if value == s.value {
-                return [PanelItem(title: "Keep \(SettingsCatalog.display(value))", iconPath: nil, symbol: "checkmark",
+                return [PanelItem(title: "Keep \(SettingsCatalog.display(value))", symbol: "checkmark",
                                   image: swatch(s, value.string), kind: ItemKind(label: "Current", standalone: true),
                                   keepsOpen: true, detail: { [unowned self] in detail(s) }) { [unowned self] in back() }]
             }
@@ -596,7 +592,7 @@ final class RaymarchExtension: LauncherExtension {
             if !q.isEmpty { error = nil }
             if s.isSet, s.value != s.defaultValue || s.defaultValue == nil {
                 let title = s.defaultValue.map { "Reset to default: \(SettingsCatalog.display($0))" } ?? "Remove from your config"
-                out.append(PanelItem(title: title, iconPath: nil, symbol: "arrow.uturn.backward", keepsOpen: true,
+                out.append(PanelItem(title: title, symbol: "arrow.uturn.backward", keepsOpen: true,
                                      detail: { [unowned self] in detail(s) }) { [unowned self] in commit(s, literal: nil) })
             }
             return PanelResults(out)
@@ -612,7 +608,7 @@ final class RaymarchExtension: LauncherExtension {
         do { _ = try SettingsCatalog.apply(current, s, literal: literal) } catch {
             return message("\(title): \(error)")
         }
-        return PanelItem(title: title, iconPath: nil, symbol: symbol, image: swatch(s, value.string),
+        return PanelItem(title: title, symbol: symbol, image: swatch(s, value.string),
                          kind: ItemKind(label: label, standalone: true), keepsOpen: true,
                          detail: { [unowned self] in detail(s) }) { [unowned self] in
             commit(s, literal: literal, stay: stay || s.items != nil)
@@ -621,7 +617,7 @@ final class RaymarchExtension: LauncherExtension {
 
     /// A row that only tells something; Enter does nothing.
     private func message(_ text: String) -> PanelItem {
-        PanelItem(title: text, iconPath: nil, symbol: "exclamationmark.circle", keepsOpen: true) {}
+        PanelItem(title: text, symbol: "exclamationmark.circle", keepsOpen: true) {}
     }
 
     /// Writes the change, then goes back to the list, or with `stay` reopens the editor on the new value.

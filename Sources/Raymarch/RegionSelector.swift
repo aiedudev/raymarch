@@ -7,8 +7,8 @@ final class RegionSelector {
     enum Border { case solid, dashed }
 
     private var windows: [NSWindow] = []
-    private var done: ((CGRect?) -> Void)?
     private var previousApp: NSRunningApplication?
+    private var done: ((CGRect?) -> Void)?
     private var resignObserver: NSObjectProtocol?
     private var pushedCursor = false
 
@@ -22,7 +22,13 @@ final class RegionSelector {
 
         // Activate Raymarch briefly while selecting so macOS honors our crosshair cursor and Escape key
         // over any underlying app (browsers, terminals, Electron apps, etc.).
-        NSApp.activate(ignoringOtherApps: true)
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+            if AXIsProcessTrusted() {
+                let app = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+                AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            }
+        }
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -46,7 +52,7 @@ final class RegionSelector {
                     CGRect(x: frame.minX + $0.minX, y: top - (frame.minY + $0.maxY), width: $0.width, height: $0.height)
                 })
             }
-            let window = RegionWindow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            let window = RegionWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.isOpaque = false
             // Almost clear: a fully clear window lets the clicks through to the windows below.
             window.backgroundColor = NSColor(white: 0, alpha: 0.01)
@@ -88,10 +94,10 @@ final class RegionSelector {
             pushedCursor = false
         }
         NSCursor.arrow.set()
-        if let previousApp {
+        if NSApp.isActive, let previousApp {
             previousApp.activate()
-            self.previousApp = nil
         }
+        previousApp = nil
         done(rect)
     }
 }
@@ -99,6 +105,11 @@ final class RegionSelector {
 private final class RegionWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func becomeKey() {
+        super.becomeKey()
+        NSCursor.crosshair.set()
+    }
 }
 
 private final class RegionView: NSView {
@@ -110,9 +121,11 @@ private final class RegionView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
 
     override func updateTrackingAreas() {
+        super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(
             rect: bounds,

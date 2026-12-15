@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import RaymarchCore
 
 /// Reads the text selected in the frontmost app.
 @MainActor
@@ -33,11 +34,8 @@ enum SelectedText {
 
     private static func viaCopy() -> String? {
         let pb = NSPasteboard.general
-        let saved: [NSPasteboardItem] = (pb.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
-            return copy
-        }
+        // Restoring a secret advances changeCount and can defeat its owner's expiry timer.
+        let saved = ClipboardPrivacy.restorableItems(on: pb)
         let before = pb.changeCount
         let src = CGEventSource(stateID: .combinedSessionState)
         for down in [true, false] {

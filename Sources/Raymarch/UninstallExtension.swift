@@ -121,14 +121,14 @@ final class UninstallExtension: LauncherExtension {
     }
 
     private var reviewMode: PanelMode {
-        PanelMode(name: Self.reviewName, placeholder: "uninstall \(target?.app.name ?? "")") { [unowned self] _ in
+        PanelMode(name: Self.reviewName, placeholder: "uninstall \(target?.app.name ?? "")", search: { [unowned self] _ in
             switch phase {
             case .working(let status):
-                return PanelResults([PanelItem(title: "Uninstalling \(target?.app.name ?? "")", iconPath: nil,
+                return PanelResults([PanelItem(title: "Uninstalling \(target?.app.name ?? "")",
                                                kind: ItemKind(label: status, standalone: true), keepsOpen: true, busy: true) {}])
             case .done(let rows):
                 return PanelResults(rows.map { r in
-                    PanelItem(title: r.title, iconPath: nil, symbol: r.symbol, kind: r.label.isEmpty ? nil : ItemKind(label: r.label, standalone: true),
+                    PanelItem(title: r.title, symbol: r.symbol, kind: r.label.isEmpty ? nil : ItemKind(label: r.label, standalone: true),
                               keepsOpen: true) {
                         if let path = r.path { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
                     }
@@ -141,7 +141,7 @@ final class UninstallExtension: LauncherExtension {
                 let total = known.count == going.count ? Self.text(known.reduce(0, +)) : "…"
                 // brew's zap would take a file that is marked to stay.
                 let how = t.cask == nil ? "to the Trash" : keep.isEmpty ? "to the Trash, then brew --zap" : "to the Trash, then brew"
-                var rows = [PanelItem(title: "Uninstall \(t.app.name)", iconPath: nil, symbol: "xmark.bin",
+                var rows = [PanelItem(title: "Uninstall \(t.app.name)", symbol: "xmark.bin",
                                       kind: ItemKind(label: "\(going.count) \(going.count == 1 ? "item" : "items"), \(total): \(how)", standalone: true), keepsOpen: true) { [unowned self] in perform() },
                             PanelItem(title: (t.app.path as NSString).abbreviatingWithTildeInPath, iconPath: t.app.path,
                                       kind: ItemKind(label: sizes[appURL].map(Self.text) ?? "…", standalone: true), keepsOpen: true) {}]
@@ -156,13 +156,11 @@ final class UninstallExtension: LauncherExtension {
                     })
                 }
                 if t.leftovers.isEmpty {
-                    rows.append(PanelItem(title: "No other files of it were found in ~/Library", iconPath: nil, symbol: "info.circle", keepsOpen: true) {})
+                    rows.append(PanelItem(title: "No other files of it were found in ~/Library", symbol: "info.circle", keepsOpen: true) {})
                 }
                 return PanelResults(rows)
             }
-        } onClose: { [unowned self] in
-            host.root("")
-        }
+        }, onClose: host.backToRoot)
     }
 
     // MARK: Removing

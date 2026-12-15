@@ -3,11 +3,21 @@ import Foundation
 public struct ScriptCommand: Equatable, Sendable {
     public static let prefix = "script:"
 
+    /// An override uses its original catalog key for hotkeys, usage and aliases.
+    public static func commandID(_ key: String) -> String {
+        LuaPlugin.ids.contains(key) ? key : prefix + key
+    }
+
     public enum Output: String, CaseIterable, Sendable {
-        case silent, copy, paste, show, notify
+        case silent, copy, paste, show, notify, items, search
     }
 
     public let name: String
+    public var description: String? = nil
+    public var semanticDescription: String {
+        if let description { return "\(name): \(description)" }
+        return CommandDescriptions.script(name: name)
+    }
     public let run: String
     public let symbol: String?
     public let argument: String?
@@ -15,6 +25,8 @@ public struct ScriptCommand: Equatable, Sendable {
     public let cwd: String?
     public let timeout: TimeInterval
     public let confirm: Bool
+    public var isList: Bool { output == .items || output == .search }
+    var lua: LuaCommands.Module? = nil
 
     /// Quotes the expansion as one shell word. The query itself stays out of the shell source.
     var shellCommand: String { run.replacingOccurrences(of: "{query}", with: "\"${RAYMARCH_QUERY}\"") }
@@ -32,7 +44,7 @@ public struct ScriptCommand: Equatable, Sendable {
             }
             guard let table = scripts[id]?.table else { throw ConfigError("'\(path)' must be a table") }
 
-            let keys: Set<String> = ["name", "run", "symbol", "argument", "output", "cwd", "timeout", "confirm"]
+            let keys: Set<String> = ["name", "description", "run", "symbol", "argument", "output", "cwd", "timeout", "confirm"]
             if let unknown = table.keys.sorted().first(where: { !keys.contains($0) }) {
                 throw ConfigError("unknown script setting '\(path).\(unknown)'")
             }
@@ -64,10 +76,45 @@ public struct ScriptCommand: Equatable, Sendable {
                 throw ConfigError("'\(path).timeout' must be a finite number greater than zero")
             }
 
-            commands[id] = try ScriptCommand(name: string("name") ?? id, run: run, symbol: string("symbol"),
+            commands[id] = try ScriptCommand(name: string("name") ?? id, description: string("description"),
+                                             run: run, symbol: string("symbol"),
                                              argument: string("argument"), output: output, cwd: string("cwd"),
                                              timeout: timeout, confirm: read("confirm", as: \.bool, expected: "a boolean") ?? false)
         }
         return commands
+    }
+}
+
+/// A structured result either opens a web link or copies its title.
+public struct ScriptItem: Decodable, Sendable {
+    public let title: String
+    public let label: String?
+    public let detail: String?
+    public let url: URL?
+
+    public let symbol: String?
+    public let actions: [Action]?
+
+    public struct Action: Decodable, Sendable {
+        public let title: String
+        public let url: URL?
+        public let copy: String?
+    }
+
+    public static func decode(_ text: String) throws -> [ScriptItem] {
+        let items = try JSONDecoder().decode([ScriptItem].self, from: Data(text.utf8))
+        for item in items {
+            guard !item.title.isEmpty else { throw ConfigError("Missing item title") }
+            for action in item.actions ?? [] {
+                guard !action.title.isEmpty, (action.url == nil) != (action.copy == nil) else {
+                    throw ConfigError("Expected an action title and one URL or copy value")
+                }
+            }
+            for url in [item.url].compactMap({ $0 }) + (item.actions ?? []).compactMap(\.url) {
+                guard let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+                      url.host?.isEmpty == false else { throw ConfigError("Invalid web address for \(item.title)") }
+            }
+        }
+        return items
     }
 }

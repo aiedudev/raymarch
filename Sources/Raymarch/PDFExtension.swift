@@ -9,6 +9,7 @@ final class PDFExtension: LauncherExtension {
     private static let modeName = "pdf"
     private let host: ExtensionHost
     private var folders: [String] = []
+    private var excluded: Set<String> = []
     private var app = "", placeholder = ""
     private var docs: [PDFs.Doc] = []
     private var loaded = false
@@ -21,8 +22,10 @@ final class PDFExtension: LauncherExtension {
 
     func apply(_ s: ExtensionSettings) throws {
         let paths = try s.strings("paths").map { ($0 as NSString).expandingTildeInPath }
-        if paths != folders { docs = []; loaded = false; listing += 1 }
+        let skip = Set(try s.strings("exclude"))
+        if paths != folders || skip != excluded { docs = []; loaded = false; listing += 1 }
         folders = paths
+        excluded = skip
         app = try s.string("app")
         placeholder = try s.string("placeholder")
         active = true
@@ -31,7 +34,7 @@ final class PDFExtension: LauncherExtension {
     func disable() { active = false }
 
     var commands: [Command] {
-        [Command(id: "open", title: "open") { [unowned self] in
+        [Command(id: "open") { [unowned self] in
             load()
             host.present(mode, "")
         }]
@@ -59,9 +62,9 @@ final class PDFExtension: LauncherExtension {
     /// Lists the folders off the main thread; the last list stays on screen until the new one is ready.
     private func load() {
         listing += 1
-        let folders = folders, generation = listing
+        let folders = folders, excluded = excluded, generation = listing
         Task.detached(priority: .userInitiated) {
-            let found = PDFs.list(in: folders)
+            let found = PDFs.list(in: folders, excluding: excluded)
             await MainActor.run { [weak self] in
                 guard let self, self.listing == generation else { return }
                 // The first listing always redraws: an empty one must replace the "Listing PDFs…" row too.
@@ -76,13 +79,13 @@ final class PDFExtension: LauncherExtension {
     }
 
     private var mode: PanelMode {
-        PanelMode(name: Self.modeName, placeholder: placeholder) { [unowned self] q in
+        PanelMode(name: Self.modeName, placeholder: placeholder, search: { [unowned self] q in
             if !loaded {
-                return PanelResults([PanelItem(title: "Listing PDFs…", iconPath: nil, keepsOpen: true, busy: true) {}])
+                return PanelResults([PanelItem(title: "Listing PDFs…", keepsOpen: true, busy: true) {}])
             }
             if docs.isEmpty {
                 let places = folders.map { FileSearch.folder(of: $0 + "/x", home: home) }.joined(separator: ", ")
-                return PanelResults([PanelItem(title: "No PDFs in \(places)", iconPath: nil, keepsOpen: true) {}])
+                return PanelResults([PanelItem(title: "No PDFs in \(places)", keepsOpen: true) {}])
             }
             let shown = PDFs.search(docs, q)
             return PanelResults(count: shown.count) { [unowned self] i in
@@ -91,8 +94,6 @@ final class PDFExtension: LauncherExtension {
                                  kind: ItemKind(label: FileSearch.folder(of: doc.path, home: home), standalone: true),
                                  restoresFocus: false) { [unowned self] in _ = open(doc.path) }
             }
-        } onClose: { [unowned self] in
-            host.root("")
-        }
+        }, onClose: host.backToRoot)
     }
 }

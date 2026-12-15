@@ -21,6 +21,8 @@ final class FilesExtension: LauncherExtension {
     private var hits: [FileSearch.Hit] = []
     /// The text the newest query is for.
     private var asked = ""
+    /// Provisional matches for the current text, reused when another extension refreshes the list.
+    private var shown: [FileSearch.Hit] = []
     private let runner = Runner()
     /// File icons by type, so a folder of PDFs loads one icon.
     private var icons: [String: NSImage] = [:]
@@ -34,6 +36,7 @@ final class FilesExtension: LauncherExtension {
     }
 
     func apply(_ s: ExtensionSettings) throws {
+        runner.cancel()
         scopes = try s.strings("paths").map { ($0 as NSString).expandingTildeInPath }
         excluded = Set(try s.strings("exclude"))
         maxResults = max(1, try s.int("max_results"))
@@ -41,6 +44,7 @@ final class FilesExtension: LauncherExtension {
         answered = ""
         asked = ""
         hits = []
+        shown = []
     }
 
     func disable() { runner.cancel() }
@@ -52,25 +56,37 @@ final class FilesExtension: LauncherExtension {
 
     func trail(for query: String) -> [PanelItem] {
         let text = query.trimmingCharacters(in: .whitespaces)
-        guard text.count >= minLength, let spotlight = FileSearch.query(for: text) else { return [] }
-        if text != asked { search(text, spotlight) }
-        let shown = text == answered ? hits : hits.filter { FileSearch.matches($0.name, text) }
-        return shown.prefix(maxResults).map(item)
+        guard text.prefix(minLength).count >= minLength, !text.allSatisfy(\.isWhitespace) else {
+            if !asked.isEmpty { runner.cancel(); asked = "" }
+            return []
+        }
+        if text != asked {
+            shown = []
+            for hit in hits where text == answered || FileSearch.matches(hit.name, text) {
+                shown.append(hit)
+                if shown.count == maxResults { break }
+            }
+            // Only the next open needs a fresh query.
+            if !host.warming() { search(text) }
+        }
+        return shown.map(item)
     }
 
-    private func search(_ text: String, _ spotlight: String) {
+    private func search(_ text: String) {
         asked = text
         let scopes = scopes, excluded = excluded, limit = maxResults
-        runner.run(spotlight, scopes: scopes) { [weak self] found in
+        runner.run(text, scopes: scopes) { [weak self] found, generation in
             // Off the main thread: drop the noise and rank, then hand over what will be shown.
             let kept = FileSearch.rank(found.filter { !FileSearch.isNoise($0.path, excluded: excluded) }, for: text)
             let top = Array(kept.prefix(limit * 2))
+            let visible = Array(top.prefix(limit))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, self.asked == text else { return }
+                    guard let self, self.runner.isCurrent(generation) else { return }
                     self.answered = text
-                    if top != self.hits {
-                        self.hits = top
+                    self.hits = top
+                    if self.shown != visible {
+                        self.shown = visible
                         self.host.refresh("apps")
                     }
                 }
@@ -79,7 +95,7 @@ final class FilesExtension: LauncherExtension {
     }
 
     private func item(_ hit: FileSearch.Hit) -> PanelItem {
-        PanelItem(title: hit.name, iconPath: nil, image: icon(hit.path),
+        PanelItem(title: hit.name, image: icon(hit.path),
                   kind: ItemKind(label: FileSearch.folder(of: hit.path, home: home), standalone: true),
                   restoresFocus: false) { [opener] in
             if !opener(hit.path) { NSWorkspace.shared.open(URL(fileURLWithPath: hit.path)) }
@@ -102,30 +118,42 @@ final class FilesExtension: LauncherExtension {
 /// Runs one Spotlight query at a time on its own queue; starting another stops the one running.
 private final class Runner: @unchecked Sendable {
     private let queue = DispatchQueue(label: "raymarch.files", qos: .userInitiated)
+    private let stops = DispatchQueue(label: "raymarch.files.stop", qos: .userInitiated)
     private let state = OSAllocatedUnfairLock<(generation: Int, running: MDQuery?)>(uncheckedState: (0, nil))
     /// How many results Spotlight is asked for, before noise is dropped and the rest ranked.
     private let fetch = 300
 
-    func cancel() {
-        state.withLockUnchecked { s in
-            s.generation += 1
-            if let q = s.running { MDQueryStop(q) }
-        }
+    func isCurrent(_ generation: Int) -> Bool {
+        state.withLockUnchecked { $0.generation == generation }
     }
 
-    func run(_ spotlight: String, scopes: [String], done: @escaping @Sendable ([FileSearch.Hit]) -> Void) {
-        let generation = state.withLockUnchecked { s -> Int in
+    @discardableResult
+    func cancel() -> Int {
+        let (generation, old) = state.withLockUnchecked { s in
             s.generation += 1
-            if let q = s.running { MDQueryStop(q) }
-            return s.generation
+            defer { s.running = nil }
+            return (s.generation, s.running)
         }
+        // Stopping can wait on Spotlight. Do it outside the lock and off both the typing
+        // thread and the serial queue blocked in MDQueryExecute. Each query is stopped once.
+        if let old { stops.async { MDQueryStop(old) } }
+        return generation
+    }
+
+    func run(_ text: String, scopes: [String], done: @escaping @Sendable ([FileSearch.Hit], Int) -> Void) {
+        let generation = cancel()
         queue.async { [self] in
             // A newer query was asked for while this one waited: skip it.
-            guard state.withLockUnchecked({ $0.generation }) == generation,
+            guard isCurrent(generation), let spotlight = FileSearch.query(for: text),
                   let q = MDQueryCreate(kCFAllocatorDefault, spotlight as CFString, nil, nil) else { return }
             MDQuerySetSearchScope(q, scopes as CFArray, 0)
             MDQuerySetMaxCount(q, fetch)
-            state.withLockUnchecked { $0.running = q }
+            let start = state.withLockUnchecked { s in
+                guard s.generation == generation else { return false }
+                s.running = q
+                return true
+            }
+            guard start else { return }
             MDQueryExecute(q, CFOptionFlags(kMDQuerySynchronous.rawValue))
             let current = state.withLockUnchecked { s -> Bool in
                 if s.running === q { s.running = nil }
@@ -136,13 +164,14 @@ private final class Runner: @unchecked Sendable {
             let n = MDQueryGetResultCount(q)
             hits.reserveCapacity(n)
             for i in 0..<n {
+                if i % 16 == 0, !isCurrent(generation) { return }
                 guard let raw = MDQueryGetResultAtIndex(q, i) else { continue }
                 let item = unsafeBitCast(raw, to: MDItem.self)
                 guard let path = MDItemCopyAttribute(item, kMDItemPath) as? String else { continue }
                 hits.append(FileSearch.Hit(path: path, lastUsed: MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date,
                                            modified: MDItemCopyAttribute(item, kMDItemContentModificationDate) as? Date))
             }
-            done(hits)
+            if isCurrent(generation) { done(hits, generation) }
         }
     }
 }

@@ -38,7 +38,7 @@ final class NaturalCalcExtension: LauncherExtension {
         case .currency: "dollarsign.circle"
         }
         let text = answer.text
-        return [PanelItem(title: text, iconPath: nil, symbol: host.symbol(Self.qualified(answer.kind.rawValue), fallback), kind: .calculator) {
+        return [PanelItem(title: text, symbol: host.symbol(Self.qualified(answer.kind.rawValue), fallback), kind: .calculator) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         }]

@@ -15,8 +15,29 @@ import Testing
         #expect(try !Config.parse("[search]\nany_word_order = false").search.anyWordOrder)
         #expect(c.appearance.font == "Menlo")
         #expect(c.search.fallbacks.isEmpty)
-        #expect(try Config.parse("[search]\nfallbacks = [\"dictionary:search\"]").search.fallbacks == ["dictionary:search"])
+        #expect(try Config.parse("[search]\nfallbacks = [\"words:dictionary\"]").search.fallbacks == ["words:dictionary"])
         #expect(throws: (any Error).self) { try Config.parse("[search]\nfallbacks = [1]") }
+    }
+
+    @Test func legacyWordCommands() throws {
+        let text = """
+        [search]
+        fallbacks = ["dictionary:search"]
+        [hotkeys.commands]
+        "dictionary:search" = "alt+d"
+        [aliases.commands]
+        "dictionary:search" = "dw"
+        [commands.symbols]
+        "dictionary:search" = "book"
+        """
+        let config = try Config.parse(text)
+        #expect(config.search.fallbacks == ["words:dictionary"])
+        #expect(config.commandHotkeys["words:dictionary"] != nil)
+        #expect(config.commandAliases["words:dictionary"] == ["dw"])
+        #expect(config.commandSymbols["words:dictionary"] == "book")
+        #expect(config.commandSymbols["words:synonym_search"] == "text.book.closed")
+        let removed = ConfigWriter.set(text, table: "aliases.commands", key: "words:dictionary", value: nil)
+        #expect(try Config.parse(removed).commandAliases["words:dictionary"] == nil)
     }
 
     @Test func userValuesOverrideDefaults() throws {
@@ -266,6 +287,14 @@ import Testing
         #expect(DictionaryText.outline([]) == "")
     }
 
+    @Test func synonymChoices() {
+        let text = "quick adjective 1 a quick worker. fast, swift, quick; British English informal nippy. ANTONYMS slow. 2 a quick glance. brief, Fast, short-lived; informal, dated in a flash."
+        let choices = DictionaryText.synonymChoices(DictionaryText.synonyms(text), excluding: "Quick")
+        #expect(choices.map(\.text) == ["fast", "swift", "brief", "short-lived", "nippy", "in a flash"])
+        #expect(choices.allSatisfy { $0.partOfSpeech == "adjective" })
+        #expect(DictionaryText.synonymChoices([], excluding: "unknown").isEmpty)
+    }
+
     @Test func synonyms() {
         let t = "happy adjective 1 Melissa came in looking happy. contented, content, cheerful; informal chirpy. ANTONYMS sad. 2 we will be happy to advise you. willing, glad, ready. ANTONYMS unwilling. "
         #expect(DictionaryText.synonyms(t).map(\.text) == ["contented, content, cheerful; informal chirpy", "willing, glad, ready"])
@@ -332,10 +361,10 @@ import Testing
 @Suite struct AccentTests {
     @Test func accentAndDefaultSymbols() throws {
         let c = Config.standard
-        #expect(c.commandSymbols["pick_color"] == "eyedropper" && c.commandSymbols["dictionary:search"] == "book")
+        #expect(c.commandSymbols["pick_color"] == "eyedropper" && c.commandSymbols["words:dictionary"] == "book")
         let user = try Config.parse("[appearance]\naccent = \"#ff0000\"\n[commands.symbols]\npick_color = \"🎨\"")
         #expect(user.appearance.accent.r == 1 && user.commandSymbols["pick_color"] == "🎨")
-        #expect(user.commandSymbols["dictionary:search"] == "book")
+        #expect(user.commandSymbols["words:dictionary"] == "book")
     }
 
     @Test func symbolsColorFallsBackToAccent() throws {

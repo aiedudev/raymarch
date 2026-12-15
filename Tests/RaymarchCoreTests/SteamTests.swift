@@ -35,7 +35,7 @@ import Testing
 
         let games = Steam.games(root: root.path + "/Steam")
         #expect(games.map(\.name) == ["Portal 2", "Team Fortress 2"])
-        #expect(games[0].launchURL.absoluteString == "steam://rungameid/620")
+        #expect(games[0].launchURL?.absoluteString == "steam://rungameid/620")
         #expect(Steam.app(in: games[0].folder) == other + "/steamapps/common/Portal 2/Portal 2.app")
         #expect(Steam.search(games, "tf").first?.name == "Team Fortress 2")
         #expect(Steam.games(root: root.path + "/none").isEmpty)
@@ -45,5 +45,11 @@ import Testing
         let s = try #require(Config.standard.extensions["steam"])
         #expect(s.enabled == false)
         #expect(try s.bool("root_search"))
+    }
+
+    @Test func manifestFallbackAndInvalidID() {
+        let game = Steam.game(manifest: "\"appid\" \"620\"\n\"Name\" \"Portal 2\"", library: "/Steam")
+        #expect(game?.folder == "/Steam/steamapps/common/Portal 2")
+        #expect(Steam.game(manifest: "\"appid\" \"../bad\"\n\"name\" \"Bad\"", library: "/Steam") == nil)
     }
 }

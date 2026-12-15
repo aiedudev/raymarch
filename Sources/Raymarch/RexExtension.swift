@@ -98,19 +98,31 @@ final class RexExtension: LauncherExtension {
     }
 
     /// Runs the rex command; never starts a Rex server that isn't running.
-    nonisolated private static func rex(_ cli: String, _ args: [String]) async -> Subprocess.Reply {
-        await Subprocess.run(cli, ["--autostart=false", "--timeout", "3s"] + args)
+    nonisolated private static func rex(_ cli: String, _ method: String, _ input: [String: String] = [:]) async -> Subprocess.Reply {
+        guard let args = try? LuaPlugin.call("rex:agents", method, input, as: [String].self), !args.isEmpty else {
+            return Subprocess.Reply(ok: false, data: Data())
+        }
+        return await Subprocess.run(cli, ["--autostart=false", "--timeout", "3s"] + args)
+    }
+
+    nonisolated private static func block(_ cli: String, _ t: RexAgents.Terminal, _ method: String,
+                                          args: [String: Any]? = nil) async -> Data? {
+        var payload: [String: Any] = ["block_id": t.blockID, "method": method]
+        payload["args"] = args
+        guard let json = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+        let reply = await rex(cli, "method", ["session": t.sessionID, "payload": String(decoding: json, as: UTF8.self)])
+        return reply.ok ? reply.data : nil
     }
 
     /// Types the message into the agent's terminal, then presses Enter to submit it.
     private func send(_ text: String, to t: RexAgents.Terminal) {
         guard let cli else { return }
         Task {
-            let typed = await Self.rex(cli, ["send", "-s", t.sessionID, "-b", t.blockID, text])
+            let typed = await Self.rex(cli, "send", ["session": t.sessionID, "block": t.blockID, "text": text])
             guard typed.ok else { NSLog("raymarch: rex send failed"); return }
             // A moment for the agent's input box to take the text before Enter submits it.
             try? await Task.sleep(for: .milliseconds(80))
-            _ = await Self.rex(cli, ["send-key", "-s", t.sessionID, "-b", t.blockID, "enter"])
+            _ = await Self.rex(cli, "enter", ["session": t.sessionID, "block": t.blockID])
         }
     }
 
@@ -118,7 +130,7 @@ final class RexExtension: LauncherExtension {
     private func close(_ t: RexAgents.Terminal) {
         guard let cli else { return }
         Task {
-            let r = await Self.rex(cli, ["block", "close", "-s", t.sessionID, t.blockID])
+            let r = await Self.rex(cli, "close", ["session": t.sessionID, "block": t.blockID])
             if !r.ok { NSLog("raymarch: rex block close failed") }
         }
     }
@@ -128,32 +140,28 @@ final class RexExtension: LauncherExtension {
     /// Every session's terminals, then each terminal's status and processes, all at once. With `only`,
     /// the terminals in those panes and no others: three calls to Rex less for each one left out.
     nonisolated private static func agents(_ cli: String, known: Set<String>, only: Set<String>? = nil) async -> [RexAgents.Agent]? {
-        let list = await rex(cli, ["api", "call", "session.list"])
+        let list = await rex(cli, "list")
         guard list.ok else { return nil }
         let sessions = RexAgents.sessions(list: list.data)
         let terminals = await withTaskGroup(of: [RexAgents.Terminal].self) { group in
-            for s in sessions { group.addTask { RexAgents.terminals(view: await rex(cli, ["api", "call", "-s", s, "session.view"]).data) } }
+            for s in sessions { group.addTask { RexAgents.terminals(view: await rex(cli, "view", ["session": s]).data) } }
             return await group.reduce(into: []) { $0 += $1 }
         }.filter { only?.contains($0.blockID) ?? true }
-        @Sendable func call(_ t: RexAgents.Terminal, _ method: String) async -> Data? {
-            let args = #"{"block_id":"\#(t.blockID)","method":"\#(method)"}"#
-            let r = await rex(cli, ["api", "call", "-s", t.sessionID, "block.method", args])
-            return r.ok ? r.data : nil
-        }
         let found = await withTaskGroup(of: RexAgents.Agent?.self) { group in
             for t in terminals {
                 group.addTask {
-                    async let status = call(t, "program_status")
-                    async let process = call(t, "process")
-                    async let title = call(t, "title")
+                    async let status = block(cli, t, "program_status")
+                    async let process = block(cli, t, "process")
+                    async let title = block(cli, t, "title")
                     return RexAgents.agent(in: t, status: await status, process: await process, known: known, title: await title)
                 }
             }
             return await group.reduce(into: [RexAgents.Agent]()) { if let a = $1 { $0.append(a) } }
         }
+        let ranks = Swift.Dictionary(uniqueKeysWithValues: Set(found.map(\.state)).map { ($0, RexAgents.rank($0)) })
         return found.sorted {
-            (RexAgents.rank($0.state), $0.terminal.sessionLabel, $0.terminal.blockID)
-                < (RexAgents.rank($1.state), $1.terminal.sessionLabel, $1.terminal.blockID)
+            (ranks[$0.state] ?? 3, $0.terminal.sessionLabel, $0.terminal.blockID)
+                < (ranks[$1.state] ?? 3, $1.terminal.sessionLabel, $1.terminal.blockID)
         }
     }
 
@@ -161,20 +169,19 @@ final class RexExtension: LauncherExtension {
     /// its last part, read from where Rex keeps the long result. With colors, the text keeps its
     /// escape sequences, for `TerminalText`.
     nonisolated private static func output(_ cli: String, _ t: RexAgents.Terminal, colors: Bool) async -> String? {
-        @Sendable func call(_ method: String, _ args: String) async -> [String: Any]? {
-            let r = await rex(cli, ["api", "call", "-s", t.sessionID, "block.method",
-                                    #"{"block_id":"\#(t.blockID)","method":"\#(method)","args":\#(args)}"#])
-            return r.ok ? try? JSONSerialization.jsonObject(with: r.data) as? [String: Any] : nil
+        func call(_ method: String, _ args: [String: Any]) async -> [String: Any]? {
+            guard let data = await block(cli, t, method, args: args) else { return nil }
+            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         }
         // Escape sequences take many bytes per line, so read more of them.
         let tail = colors ? 120_000 : 24_000
         let format = colors ? "vt" : "text"
-        guard let first = await call("format", #"{"trim":true,"format":"\#(format)","max_bytes":\#(tail)}"#) else { return nil }
+        guard let first = await call("format", ["trim": true, "format": format, "max_bytes": tail]) else { return nil }
         guard let id = first["id"] as? Int, let total = first["total"] as? Int, total > tail else { return first["content"] as? String }
         // A part can come back shorter than asked, so read on until the end.
         var offset = total - tail, text = ""
         while offset < total {
-            guard let part = await call("blob_read", #"{"id":\#(id),"offset":\#(offset),"max_bytes":65536}"#),
+            guard let part = await call("blob_read", ["id": id, "offset": offset, "max_bytes": 65536]),
                   let data = part["data"] as? String, !data.isEmpty else { return nil }
             text += data
             offset += data.utf8.count
@@ -186,16 +193,14 @@ final class RexExtension: LauncherExtension {
 
     /// The Mac app's client, which shows sessions; -C needs it by ID.
     nonisolated private static func appClient(_ cli: String) async -> String? {
-        let clients = await rex(cli, ["client", "ls", "--json"])
-        return (try? JSONSerialization.jsonObject(with: clients.data) as? [String: Any])?["clients"]
-            .flatMap { $0 as? [[String: Any]] }?
-            .first { ($0["info"] as? [String: Any])?["kind"] as? String == "app" && ($0["info"] as? [String: Any])?["platform"] as? String == "macos" }?["client_id"] as? String
+        let clients = await rex(cli, "clients")
+        return RexAgents.appClient(clients.data)
     }
 
     /// Mutes the tab of a window in the Rex app: no sound and no notification from Rex for it.
     nonisolated static func mute(_ cli: String, window: String) async {
         guard let app = await appClient(cli) else { return }
-        let r = await rex(cli, ["-C", app, "do", "client.tab.mute", "muted=true", "window_id=\(window)"])
+        let r = await rex(cli, "mute", ["app": app, "window": window])
         if !r.ok { NSLog("raymarch: rex: tab not muted") }
     }
 
@@ -204,9 +209,9 @@ final class RexExtension: LauncherExtension {
         guard let cli else { return }
         Task {
             if let app = await Self.appClient(cli) {
-                _ = await Self.rex(cli, ["-C", app, "do", "session.select", "session_id=\(t.sessionID)", "window_id=\(t.windowID)"])
+                _ = await Self.rex(cli, "select", ["app": app, "session": t.sessionID, "window": t.windowID])
             }
-            _ = await Self.rex(cli, ["focus", "-s", t.sessionID, t.blockID])
+            _ = await Self.rex(cli, "focus", ["session": t.sessionID, "block": t.blockID])
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.superlogical.rex") {
                 _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             }

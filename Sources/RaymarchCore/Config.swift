@@ -47,6 +47,8 @@ public struct Config {
     public var buriedCommands: [String]
     /// Commands defined under [scripts.<id>], keyed by id without the "script:" prefix.
     public var scripts: [String: ScriptCommand]
+    /// Link lists defined under [link_groups.<id>], keyed by id; each is the command "<id>:search".
+    public var linkGroups: [String: LinkGroup]
     /// Global hotkeys set for apps, keyed by app name as written.
     public var appHotkeys: [String: KeyCombo]
     /// Global hotkeys set for commands, keyed by command id.
@@ -72,10 +74,22 @@ public struct Config {
 
     public static func parse(_ text: String) throws -> Config {
         let defaults = try parsedDefaults.get()
-        let user: [String: TOMLValue]
+        var user: [String: TOMLValue]
         do { user = try TOMLParser.parse(text) } catch let e as TOMLError { throw ConfigError(e.description) }
+        // Rename old command references before merging so custom symbols override the defaults.
+        for (section, key) in commandTables {
+            guard var table = user[section]?.table, var entries = table[key]?.table else { continue }
+            for (old, new) in wordCommands {
+                if let value = entries.removeValue(forKey: old), entries[new] == nil { entries[new] = value }
+            }
+            table[key] = .table(entries)
+            user[section] = .table(table)
+        }
         return try Config(TOMLValue.merge(defaults, user))
     }
+
+    static let wordCommands = ["dictionary:search": "words:dictionary"]
+    static let commandTables = [("commands", "symbols"), ("hotkeys", "commands"), ("hotkeys", "launcher"), ("aliases", "commands")]
 
     public static func load(from url: URL) throws -> Config {
         try parse(try String(contentsOf: url, encoding: .utf8))
@@ -96,6 +110,9 @@ public struct Config {
                 let strs = a.compactMap(\.string)
                 return strs.count == a.count ? strs : nil
             }
+        }
+        func commandIDs(_ section: String, _ key: String) throws -> [String] {
+            try strings(section, key).map { Self.wordCommands[$0] ?? $0 }
         }
         func combos(_ k: String) throws -> [KeyCombo] { try strings("keybinds", k).map(KeyCombo.init(parsing:)) }
         func color(_ k: String) throws -> RGBA { try RGBA(hex: try get("appearance", k, \.string)) }
@@ -124,7 +141,7 @@ public struct Config {
             linkAliases: try get("search", "link_aliases", \.bool),
             linkFavicons: try get("search", "link_favicons", \.bool),
             anyWordOrder: try get("search", "any_word_order", \.bool),
-            fallbacks: try strings("search", "fallbacks")
+            fallbacks: try commandIDs("search", "fallbacks")
         )
         appearance = Appearance(
             width: try num("width"),
@@ -219,10 +236,11 @@ public struct Config {
             }
         }
         commandSymbols = try stringTable("commands", "symbols")
-        disabledCommands = Set(try strings("commands", "disabled"))
+        disabledCommands = Set(try commandIDs("commands", "disabled"))
         buriedApps = try strings("buried", "apps")
-        buriedCommands = try strings("buried", "commands")
+        buriedCommands = try commandIDs("buried", "commands")
         scripts = try ScriptCommand.parse(root["scripts"])
+        linkGroups = try LinkGroup.parse(root["link_groups"])
         appHotkeys = try hotkeys("apps")
         commandHotkeys = try hotkeys("commands")
         launcherHotkeys = try hotkeys("launcher")

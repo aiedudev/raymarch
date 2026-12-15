@@ -234,6 +234,7 @@ extension LauncherPanel {
 
     /// Another screen has another scale and color space: what was drawn for the last one is made again.
     func windowDidChangeBackingProperties(_ notification: Notification) {
+        style?.clearImages()
         symbolCache = [:]
         readyImages = [:]
         if contentView != nil { refresh() }

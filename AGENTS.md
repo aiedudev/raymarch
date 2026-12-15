@@ -6,6 +6,7 @@ When restarting raymarch always make sure there's only one (newest) version runn
 # Multi-Agent Git Protocol
 
 ## Workspace Isolation
+- Create linked worktrees in the main checkout’s `.worktrees/` directory to keep them out of the home directory and build cache.
 - Every agent must work in its own Git worktree.
 - Every agent must use a dedicated feature branch.
 - Never modify another agent's working directory.

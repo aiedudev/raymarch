@@ -49,6 +49,8 @@ public enum NaturalCalc {
         let q = normalize(query)
         guard !q.isEmpty else { return nil }
         if let a = DateMath(now: now, calendar: calendar, locale: locale).answer(q) { return a }
+        // Every conversion separator includes a space. Most launcher queries are one word.
+        guard q.utf8.contains(32) else { return nil }
         if let a = units(q) { return a }
         if let rates, let (amount, from, to) = currencyQuery(q, rates: rates),
            let value = rates.convert(amount, from: from, to: to) {
@@ -60,12 +62,14 @@ public enum NaturalCalc {
     /// Whether the text asks for a currency conversion, so rates are worth fetching.
     public static func wantsRates(_ query: String) -> Bool {
         let q = normalize(query)
-        return units(q) == nil && currencyQuery(q, rates: nil) != nil
+        return q.utf8.contains(32) && units(q) == nil && currencyQuery(q, rates: nil) != nil
     }
 
     // MARK: Text
 
     static func normalize(_ s: String) -> String {
+        // A single ASCII word needs no punctuation, whitespace or question-prefix handling.
+        if s.utf8.allSatisfy({ (97...122).contains($0 | 32) }) { return s.lowercased() }
         var q = s.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
             .components(separatedBy: .whitespaces).filter { !$0.isEmpty }.joined(separator: " ")
         while let last = q.last, "?.!=".contains(last) { q.removeLast() }
@@ -361,7 +365,7 @@ struct DateMath {
     private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
     func answer(_ q: String) -> NaturalCalc.Answer? {
-        if let a = span(q) { return a }
+        if q.utf8.contains(32), let a = span(q) { return a }
         guard let (date, time) = point(q) else { return nil }
         return NaturalCalc.Answer(text: format(date, time: time), kind: .date)
     }
@@ -414,11 +418,9 @@ struct DateMath {
 
     /// A moment, and whether its time of day matters.
     func point(_ q: String) -> (Date, Bool)? {
-        let w = NaturalCalc.words(q)
-        guard !w.isEmpty else { return nil }
-        let today = calendar.startOfDay(for: now)
+        var today: Date { calendar.startOfDay(for: now) }
 
-        switch w.joined(separator: " ") {
+        switch q {
         case "today": return (today, false)
         case "now", "right now": return (now, true)
         case "tomorrow": return (add(.component(.day, 1), to: today), false)
@@ -430,6 +432,9 @@ struct DateMath {
         case "halloween": return nextDate(month: 10, day: 31)
         default: break
         }
+        guard q.utf8.contains(32) else { return explicit(q) }
+        let w = NaturalCalc.words(q)
+        guard !w.isEmpty else { return nil }
 
         // "next friday", "last monday", "this saturday", "next week", "next month", "last year"
         if w.count == 2, ["next", "last", "this", "coming"].contains(w[0]) {
@@ -440,29 +445,31 @@ struct DateMath {
         }
 
         // "in 3 days", "in two weeks"
-        if w[0] == "in", let (step, time) = offset(Array(w.dropFirst())) { return (add(step, to: time ? now : today), time) }
+        if w[0] == "in", let (step, time) = offset(w.dropFirst()) { return (add(step, to: time ? now : today), time) }
 
         // "3 days from now", "a week ago", "2 weeks from friday", "3 days before christmas", "5 days later"
-        for (i, word) in w.enumerated() where i >= 1 {
-            let tail = Array(w[(i + 1)...]).joined(separator: " ")
-            let sign: Int
-            var base: (Date, Bool)?
+        for (i, word) in w.enumerated() where i >= 2 {
+            let sign: Int, relativeToNow: Bool
             switch word {
-            case "ago", "earlier", "back": guard tail.isEmpty else { continue }; sign = -1; base = (now, true)
-            case "later", "hence", "from now", "after now": guard tail.isEmpty else { continue }; sign = 1; base = (now, true)
-            case "from", "after": sign = 1; base = tail == "now" ? (now, true) : tail == "today" ? (today, false) : point(tail)
-            case "before": sign = -1; base = tail == "now" ? (now, true) : point(tail)
+            case "ago", "earlier", "back": (sign, relativeToNow) = (-1, true)
+            case "later", "hence": (sign, relativeToNow) = (1, true)
+            case "from", "after": (sign, relativeToNow) = (1, false)
+            case "before": (sign, relativeToNow) = (-1, false)
             default: continue
             }
-            guard let (step, time) = offset(Array(w[..<i]), sign: sign), let (b, _) = base else { continue }
+            // Validate the duration before recursively parsing the rest as a date. Ordinary
+            // prose with repeated "from" or "after" otherwise explores every possible split.
+            guard !relativeToNow || i == w.count - 1,
+                  let (step, time) = offset(w[..<i], sign: sign),
+                  let b = relativeToNow ? now : point(w[(i + 1)...].joined(separator: " "))?.0 else { continue }
             // Whole days stay whole days: "3 days from now" is a date; "3 hours from now" a time.
             return time ? (add(step, to: b), true) : (add(step, to: calendar.startOfDay(for: b)), false)
         }
 
         // "today + 3 days", "dec 25 - 2 weeks", "tomorrow plus 1 week"
         for (i, word) in w.enumerated() where i >= 1 && ["+", "-", "plus", "minus"].contains(word) {
-            guard let (b, bTime) = point(w[..<i].joined(separator: " ")),
-                  let (step, time) = offset(Array(w[(i + 1)...]), sign: ["-", "minus"].contains(word) ? -1 : 1) else { continue }
+            guard let (step, time) = offset(w[(i + 1)...], sign: ["-", "minus"].contains(word) ? -1 : 1),
+                  let (b, bTime) = point(w[..<i].joined(separator: " ")) else { continue }
             return (add(step, to: b), time || bTime)
         }
 
@@ -470,13 +477,15 @@ struct DateMath {
     }
 
     /// "3 days", "a week", "two and a half hours" -> a step and whether it is finer than a day.
-    private func offset(_ w: [String], sign: Int = 1) -> (Step, Bool)? {
-        guard w.count >= 2, let (c, secs) = Self.durations[w[w.count - 1]], let n = NaturalCalc.amount(Array(w.dropLast())) else { return nil }
+    private func offset(_ w: ArraySlice<String>, sign: Int = 1) -> (Step, Bool)? {
+        guard w.count >= 2, let unit = w.last, let (c, secs) = Self.durations[unit],
+              let n = NaturalCalc.amount(Array(w.dropLast())) else { return nil }
         let time = secs < 86_400
         let v = n * Double(sign)
         if c == .month || c == .year || c == .day || c == .weekOfYear, v == v.rounded() {
             let multiplier = secs == 1_209_600 ? 2 : secs == 315_576_000 ? 10 : 1
-            return (.component(c, Int(v) * multiplier), time)
+            guard let count = Int(exactly: v * Double(multiplier)) else { return nil }
+            return (.component(c, count), time)
         }
         return (.seconds(v * secs), time || v != v.rounded())
     }

@@ -39,6 +39,25 @@ import Testing
         #expect(ProcessLists.listeningPorts("").isEmpty)
     }
 
+    @Test func invalidOwnersAndMetricsDoNotDiscardValidRows() {
+        let identity = "Wed Dec  9 18:43:02 2026     /bin/Café [1]"
+        let raw = ["0 1 1", "-1 1 1", "2147483648 1 1", "1 inf 1", "2 1 9223372036854775808", "3 1 0"]
+            .map { "\($0) \(identity)" }.joined(separator: "\n")
+        let rows = ProcessLists.processes(raw)
+        #expect(rows.map(\.pid) == [3])
+        #expect(ProcessLists.filtered(rows, query: "CAFÉ [").map(\.pid) == [3])
+        #expect(ProcessLists.filtered(rows, query: ".*").isEmpty)
+    }
+
+    @Test func portsResetOwnerAndMatchNumericQueriesExactly() {
+        let raw = ["p1\0cServer 80\0", "f1\0PTCP\0n*:8080\0", "p0\0cbad\0", "f1\0PTCP\0n*:80\0",
+                   "p2147483648\0cbad\0", "f2\0PTCP\0n*:80\0"].joined(separator: "\n")
+        let rows = ProcessLists.listeningPorts(raw)
+        #expect(rows.map(\.pid) == [1])
+        #expect(ProcessLists.filtered(rows, query: "80").isEmpty)
+        #expect(ProcessLists.filtered(rows, query: "TcP") == rows)
+    }
+
     @Test func macOSListsHaveRefreshAndSymbolDefaults() throws {
         let defaults = Config.standard
         #expect(defaults.macosRefresh == 2)

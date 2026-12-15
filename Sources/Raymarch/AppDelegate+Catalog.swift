@@ -17,10 +17,13 @@ extension AppDelegate {
         let indexByKey: [String: Int]
         /// The name shown for each hit, which the index searches.
         let names: [String]
+        let descriptions: [String: String]
         let index: SearchIndex
         /// [aliases] of each hit, and the hit each lowercased alias belongs to.
         let aliases: [[String]]
         let aliasIndex: [String: Int]
+        /// Configured fallback commands in order, with duplicates and unavailable ones removed.
+        let fallbacks: [Int]
         /// Usage bonus per hit, and the order of the list with nothing typed. Usage decays over days,
         /// so these are worked out again only after a launch or once they are a minute old.
         var boosts: [Int] = []
@@ -52,15 +55,23 @@ extension AppDelegate {
             for (i, list) in aliases.enumerated() { for a in list where aliasIndex[a.lowercased()] == nil { aliasIndex[a.lowercased()] = i } }
             let searchNames = zip(zip(hits, names), aliases).map { pair, aliases -> String in
                 let (hit, name) = pair
-                guard case .command(let command) = hit, command.id.hasPrefix(ScriptCommand.prefix) else {
+                guard case .command(let command) = hit, command.title != command.id else {
                     return ItemAliases.searchName(name, aliases)
                 }
                 return ItemAliases.searchName(name + " " + command.id, aliases)
             }
             let keys = hits.map { switch $0 { case .app(let a): "app:" + a.path; case .command(let c): "command:" + c.id } }
+            var descriptions: [String: String] = [:]
+            for (id, script) in Array(config.scripts) + Array(luaScripts) {
+                descriptions[ScriptCommand.commandID(id)] = script.semanticDescription
+            }
             let indexByKey = Swift.Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            var seen = Set<Int>()
+            let fallbacks = config.search.fallbacks.compactMap { indexByKey["command:" + $0] }
+                .filter { seen.insert($0).inserted }
             return Catalog(hits: hits, keys: keys, indexByKey: indexByKey,
-                           names: names, index: SearchIndex(names: searchNames), aliases: aliases, aliasIndex: aliasIndex)
+                           names: names, descriptions: descriptions, index: SearchIndex(names: searchNames), aliases: aliases, aliasIndex: aliasIndex,
+                           fallbacks: fallbacks)
         }()
         if now.timeIntervalSince(c.rankedAt) > 60 || now < c.rankedAt {
             let ranked = config.search.rankByUsage
@@ -84,48 +95,57 @@ extension AppDelegate {
             let blank = Self.isBlank(q)
             var found = blank ? (config.search.expanded ? catalog.unfiltered : []) : catalog.index.rank(q, boost: catalog.boosts)
             // The item with exactly the typed alias is first, so Enter opens it.
-            if !blank, let hit = catalog.aliasIndex[q.trimmingCharacters(in: .whitespaces).lowercased()] {
+            if !blank, !catalog.aliasIndex.isEmpty, let hit = catalog.aliasIndex[q.trimmingCharacters(in: .whitespaces).lowercased()] {
                 found.removeAll { $0 == hit }
                 found.insert(hit, at: 0)
             }
-            rootFound = found
+            // Use the existing catalog entry so disabled, buried and overridden commands
+            // obey the same rules as a hotkey. No model request until Return.
             rootExtra = []
+            var playback: PanelItem?
+            if SpotifyMix.playQuery(q) != nil, let i = catalog.indexByKey["command:" + SpotifyMix.command],
+               case .command(let command) = catalog.hits[i], command.withText != nil,
+               luaScripts[SpotifyMix.command] == nil {
+                rootExtra.insert(i)
+                playback = item(for: catalog.hits[i], key: catalog.keys[i], typed: q)
+                found.removeAll { $0 == i }
+            }
+            rootFound = found
             var lead = activeExtensions.flatMap { $0.lead(for: q) }
+            if let playback { lead.insert(playback, at: 0) }
             let useAliases = config.search.linkAliases
-            // "alias address" gives the address an alias when it is saved.
-            let aliased = lead.isEmpty && useAliases ? SavedLinks.aliased(from: q) : nil
-            let typed = lead.isEmpty ? aliased?.url ?? WebAddress.url(from: q) : nil
-            var first = typed?.absoluteString
-            if let typed { lead = [urlItem(typed, alias: aliased?.alias)] }
-            // The link with exactly the typed alias is first, so Enter opens it.
-            else if lead.isEmpty, useAliases, let link = links.link(aliased: q), let url = URL(string: link) {
-                lead = [urlItem(url, saved: true)]
-                first = link
+            var first: String?
+            if !blank, lead.isEmpty {
+                // "alias address" gives the address an alias when it is saved.
+                let aliased = useAliases ? SavedLinks.aliased(from: q) : nil
+                if let typed = aliased?.url ?? WebAddress.url(from: q) {
+                    lead = [urlItem(typed, alias: aliased?.alias)]
+                    first = typed.absoluteString
+                } else if useAliases, !links.aliases.isEmpty, let link = links.link(aliased: q), let url = URL(string: link) {
+                    lead = [urlItem(url, saved: true)]
+                    first = link
+                }
             }
             // Saved links matching the text come after the apps and commands; the typed address is already first.
-            let saved = blank ? [] : links.matching(q, aliases: useAliases).filter { $0 != first }.compactMap { link in
+            let saved = blank || links.entries.isEmpty ? [] : links.matching(q, aliases: useAliases).filter { $0 != first }.compactMap { link in
                 URL(string: link).map { urlItem($0, saved: true) }
             }
             let trail = blank ? [] : saved + activeExtensions.flatMap { $0.trail(for: q) } + activeExtensions.flatMap { $0.last(for: q) }
-                + fallbackRows(catalog, typed: q, except: found)
-            return PanelResults(count: lead.count + found.count + trail.count) { [unowned self] i in
+            // Extensions can add catalog hits too. Only after they run do we know which
+            // fallbacks remain. Build their query-specific actions only if they scroll into view.
+            let fallbacks = blank ? [] : catalog.fallbacks.filter { !rootExtra.contains($0) && !found.contains($0) }
+            let text = fallbacks.isEmpty ? "" : q.trimmingCharacters(in: .whitespacesAndNewlines)
+            let end = lead.count + found.count + trail.count
+            return PanelResults(count: end + fallbacks.count) { [unowned self] i in
                 if i < lead.count { return lead[i] }
+                if i >= end {
+                    let hit = fallbacks[i - end]
+                    return item(for: catalog.hits[hit], key: catalog.keys[hit], typed: text)
+                }
                 if i >= lead.count + found.count { return trail[i - lead.count - found.count] }
                 let hit = found[i - lead.count]
                 return row(catalog, hit)
             }
-        }
-    }
-
-    /// search.fallbacks: the rows of its commands, for the end of the list. A command already in `found`
-    /// (the text matches it) has its row there, so it gets none here.
-    private func fallbackRows(_ catalog: Catalog, typed: String, except found: [Int]) -> [PanelItem] {
-        var seen = Set<Int>()
-        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        return config.search.fallbacks.compactMap { id in
-            guard let hit = catalog.indexByKey["command:" + id], seen.insert(hit).inserted,
-                  !found.contains(hit), !rootExtra.contains(hit) else { return nil }
-            return item(for: catalog.hits[hit], key: catalog.keys[hit], typed: text)
         }
     }
 
@@ -165,10 +185,11 @@ extension AppDelegate {
     private func item(for hit: Hit, key: String, typed: String? = nil) -> PanelItem {
         switch hit {
         case .app(let entry):
+            let shortcut = hotkey(for: .app(entry.name))
             var row = PanelItem(title: entry.name, iconPath: entry.path, kind: .application,
-                             shortcut: hotkey(for: .app(entry.name))?.symbols ?? appShortcuts[entry.path]?.keys,
+                             shortcut: shortcut?.symbols ?? appShortcuts[entry.path]?.keys,
                              // A suggested shortcut is marked with the icon of the app that defines it.
-                             shortcutBadge: hotkey(for: .app(entry.name)) == nil ? appShortcuts[entry.path].flatMap { badgePath($0.source) } : nil,
+                             shortcutBadge: shortcut == nil ? appShortcuts[entry.path].flatMap { badgePath($0.source) } : nil,
                              hotkeyTarget: .app(entry.name), restoresFocus: false,
                              quit: { Self.control(entry, $0) },
                              isRunning: { RunningApps.shared.isRunning(entry.path) }) { [unowned self] in
@@ -184,9 +205,10 @@ extension AppDelegate {
             }
             return row
         case .command(let c):
-            var row = PanelItem(title: c.stateTitle?() ?? c.title, iconPath: nil,
-                             symbol: c.stateSymbol?() ?? config.commandSymbols[c.id] ?? c.defaultSymbol ?? "?",
-                             image: c.stateSymbol?() == nil && config.commandSymbols[c.id] == nil ? c.image : nil,
+            let state = c.stateSymbol?()
+            var row = PanelItem(title: c.stateTitle?() ?? c.title,
+                             symbol: state ?? config.commandSymbols[c.id] ?? c.defaultSymbol ?? "?",
+                             image: state == nil && config.commandSymbols[c.id] == nil ? c.image : nil,
                              kind: .command,
                              shortcut: (hotkey(for: .command(c.id)) ?? config.launcherHotkeys[c.id])?.symbols,
                              hotkeyTarget: .command(c.id),
@@ -208,7 +230,7 @@ extension AppDelegate {
     private func urlItem(_ url: URL, saved: Bool = false, alias: String? = nil) -> PanelItem {
         let link = url.absoluteString
         let shown = alias ?? (config.search.linkAliases ? links.aliases[link] : nil)
-        var item = PanelItem(title: shown.map { $0 + " — " + link } ?? link, iconPath: nil,
+        var item = PanelItem(title: shown.map { $0 + " — " + link } ?? link,
                              symbol: saved ? config.commandSymbols["link"] ?? "link" : config.commandSymbols["url"] ?? "globe",
                              kind: saved ? .link : .url, restoresFocus: false) {
             NSWorkspace.shared.open(url)
@@ -242,7 +264,7 @@ extension AppDelegate {
             let current = links.aliases[link]
             if !alias.isEmpty { return PanelResults([aliasRow("Set alias: \(alias)", "checkmark", link, alias)]) }
             if let current { return PanelResults([aliasRow("Remove alias: \(current)", "xmark", link, nil)]) }
-            return PanelResults([PanelItem(title: "Type an alias for \(link)", iconPath: nil, symbol: "link", keepsOpen: true) {}])
+            return PanelResults([PanelItem(title: "Type an alias for \(link)", symbol: "link", keepsOpen: true) {}])
         } onClose: { [unowned self] in
             panel.present(appsMode)
         }
@@ -250,7 +272,7 @@ extension AppDelegate {
 
     /// A row in the alias view: Enter sets or removes the link's alias and goes back to the root search.
     private func aliasRow(_ title: String, _ symbol: String, _ link: String, _ new: String?) -> PanelItem {
-        PanelItem(title: title, iconPath: nil, symbol: symbol, kind: .link, keepsOpen: true) { [unowned self] in
+        PanelItem(title: title, symbol: symbol, kind: .link, keepsOpen: true) { [unowned self] in
             links.setAlias(new, for: link)
             do { try links.save(to: SavedLinks.storeURL) } catch {
                 NSLog("raymarch: could not save links: \(error)")

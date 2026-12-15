@@ -59,7 +59,7 @@ final class AskExtension: LauncherExtension {
     }
 
     var commands: [Command] {
-        [Command(id: "ask", title: "ask",
+        [Command(id: "ask",
                  withText: useTyped ? { [unowned self] text in
                      let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
                      if !q.isEmpty { ask(q) }
@@ -80,7 +80,7 @@ final class AskExtension: LauncherExtension {
         let shown = Chat.visible(answer)
         let answered = !question.isEmpty && (typed.isEmpty || typed == question)
         if !answered {
-            return PanelItem(title: typed.isEmpty ? "Ask" : typed, iconPath: nil, symbol: "questionmark.bubble", image: logo, keepsOpen: true,
+            return PanelItem(title: typed.isEmpty ? "Ask" : typed, symbol: "questionmark.bubble", image: logo, keepsOpen: true,
                              detail: { PanelDetail(id: "ask\u{1}hint", preview: .text("")) },
                              launchTitle: "Ask " + brand) { [unowned self] in
                 guard !typed.isEmpty else { return }
@@ -94,7 +94,7 @@ final class AskExtension: LauncherExtension {
         else { text = shown }
         let state = failure != nil ? "Failed" : busy ? "Answering" : "Done"
         let copy = { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(shown, forType: .string) }
-        return PanelItem(title: question, iconPath: nil, symbol: "questionmark.bubble", image: logo, busy: busy,
+        return PanelItem(title: question, symbol: "questionmark.bubble", image: logo, busy: busy,
                          detail: { [question] in
                              PanelDetail(id: "ask\u{1}\(question)\u{1}\(text.count)\u{1}\(state)", preview: .text(text), wrapsWords: true)
                          },

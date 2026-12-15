@@ -93,6 +93,12 @@ public enum DictionaryText {
         }
     }
 
+    /// Offer the leading group of each sense first, before the more distant or regional variants.
+    /// Keep phrases intact and preserve the thesaurus order within each group.
+    public static func synonymChoices(_ senses: [Sense], excluding word: String) -> [Sense] {
+        SynonymSearch.choices(senses, excluding: word)
+    }
+
     /// The ORIGIN section, if any.
     public static func origin(_ text: String) -> String? {
         guard let r = text.range(of: " ORIGIN ") else { return nil }

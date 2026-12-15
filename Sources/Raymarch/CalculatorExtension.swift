@@ -12,7 +12,7 @@ final class CalculatorExtension: LauncherExtension {
     func lead(for query: String) -> [PanelItem] {
         guard let value = Calculator.evaluate(query) else { return [] }
         let text = Calculator.format(value)
-        return [PanelItem(title: text, iconPath: nil, symbol: host.symbol(Self.qualified("answer"), "equal"), kind: .calculator) {
+        return [PanelItem(title: text, symbol: host.symbol(Self.qualified("answer"), "equal"), kind: .calculator) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         }]

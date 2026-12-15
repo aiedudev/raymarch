@@ -33,11 +33,11 @@ final class ClipboardExtension: LauncherExtension {
     func disable() { stopTyping(); monitor.apply(nil) }
 
     var commands: [Command] {
-        [Command(id: "history", title: "history") { [unowned self] in
+        [Command(id: "history") { [unowned self] in
             monitor.retryPersistenceIfNeeded()
             host.present(mode, "")
          },
-         Command(id: "typewrite", title: "typewrite") { [unowned self] in typewrite() }]
+         Command(id: "typewrite") { [unowned self] in typewrite() }]
     }
 
     private func stopTyping() {
@@ -94,9 +94,9 @@ final class ClipboardExtension: LauncherExtension {
                 let previewAction: (() -> Void)? = entry.image.map { img in
                     { [unowned self] in openImagePreview(entry, image: img) }
                 }
-                var extra: [(title: String, keys: [String], run: () -> Void)] = []
+                var extra: [PanelAction] = []
                 if let previewAction {
-                    extra.append(("Large Preview", ["⌃", "↩"], previewAction))
+                    extra.append(PanelAction(title: "Large Preview", keys: ["⌃", "↩"], run: previewAction))
                 }
                 return PanelItem(title: entry.preview, iconPath: nil, symbol: thumb != nil ? nil : entry.image == nil ? "doc.text" : "photo", image: thumb,
                                  detail: { [unowned self] in detail(entry) },
@@ -110,7 +110,7 @@ final class ClipboardExtension: LauncherExtension {
             }
         }, onClose: { [unowned self] in
             lastQuery = ""
-            host.root("")
+            host.backToRoot()
         }, showsDetail: true)
     }
 

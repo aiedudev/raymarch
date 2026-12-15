@@ -5,14 +5,14 @@ extension AppDelegate {
     /// Picked colors, newest first, behind a "Pick Color" entry; choosing a color copies it again.
     var colorMode: PanelMode {
         PanelMode(name: "colors", placeholder: config.colorPicker.placeholder) { [unowned self] q in
-            let pick = PanelItem(title: "Pick Color", iconPath: nil,
+            let pick = PanelItem(title: "Pick Color",
                                  symbol: config.commandSymbols["pick_color"] ?? "eyedropper",
                                  kind: .command) { [unowned self] in colorPicker.pick() }
             let size = LauncherPanel.iconPoints(config)
             let border = NSColor(srgbRed: config.appearance.border.r, green: config.appearance.border.g,
                                  blue: config.appearance.border.b, alpha: config.appearance.border.a)
             let colors = colorPicker.history.entries.map { color in
-                PanelItem(title: colorPicker.text(color), iconPath: nil,
+                PanelItem(title: colorPicker.text(color),
                           image: colorPicker.swatch(color, size: size, border: border),
                           kind: .color) { [unowned self] in colorPicker.copy(color) }
             }
@@ -92,9 +92,12 @@ extension AppDelegate {
     @discardableResult
     func reloadConfig() -> Bool {
         do {
+            // Reopening normally needs just one stat. Resolve the config location and
+            // create the defaults only on first use or if the file disappeared.
+            if let configURL, let attributes = try? FileManager.default.attributesOfItem(atPath: configURL.path),
+               attributes[.modificationDate] as? Date == configModified { return false }
             let url = try ConfigLocation.ensureExists()
             let modified = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
-            guard url != configURL || modified != configModified else { return false }
             configURL = url
             configModified = modified
             config = try Config.load(from: url)

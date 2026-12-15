@@ -25,23 +25,15 @@ extension AppDelegate {
     }
 
     private func writeBuried(apps: [String], commands: [String], done: String) -> String {
-        guard let url = configURL, let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return "Couldn't read the config"
-        }
-        func literal(_ list: [String]) -> String {
-            var seen = Set<String>()
-            let unique = list.filter { seen.insert($0.lowercased()).inserted }
-            return "[" + unique.map(ConfigWriter.quote).joined(separator: ", ") + "]"
-        }
-        var new = ConfigWriter.set(text, table: "buried", key: "apps", literal: literal(apps))
-        new = ConfigWriter.set(new, table: "buried", key: "commands", literal: literal(commands))
-        do {
-            _ = try Config.parse(new)
-            try new.write(to: url, atomically: true, encoding: .utf8)
-        } catch {
-            return "Couldn't save: \(error)"
-        }
-        reloadNow()
+        if let error = editConfig({ text in
+            func literal(_ list: [String]) -> String {
+                var seen = Set<String>()
+                let unique = list.filter { seen.insert($0.lowercased()).inserted }
+                return "[" + unique.map(ConfigWriter.quote).joined(separator: ", ") + "]"
+            }
+            text = ConfigWriter.set(text, table: "buried", key: "apps", literal: literal(apps))
+            text = ConfigWriter.set(text, table: "buried", key: "commands", literal: literal(commands))
+        }) { return error }
         return done
     }
 
@@ -62,7 +54,7 @@ extension AppDelegate {
             for id in config.buriedCommands.sorted() where matches(id) {
                 let c = known[id]
                 let symbol = config.commandSymbols[id] ?? c?.defaultSymbol ?? "?"
-                rows.append(PanelItem(title: id, iconPath: nil, symbol: symbol,
+                rows.append(PanelItem(title: id, symbol: symbol,
                                       image: config.commandSymbols[id] == nil ? c?.image : nil, kind: .command,
                                       keepsOpen: true, launchTitle: "Put Back") { [unowned self] in
                     panel.showStatus(unbury(.command(id)))
@@ -70,7 +62,7 @@ extension AppDelegate {
             }
             if rows.isEmpty {
                 let message = text.isEmpty ? "Nothing is buried" : "No buried app or command matches"
-                rows.append(PanelItem(title: message, iconPath: nil, symbol: "tray", keepsOpen: true) {})
+                rows.append(PanelItem(title: message, symbol: "tray", keepsOpen: true) {})
             }
             return PanelResults(rows)
         }, onClose: { [unowned self] in extensionHost.root("") })

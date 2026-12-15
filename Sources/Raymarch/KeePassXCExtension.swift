@@ -43,7 +43,7 @@ final class KeePassXCExtension: LauncherExtension {
     }
 
     var commands: [Command] {
-        [Command(id: "search", title: "search") { [unowned self] in open() }]
+        [Command(id: "search") { [unowned self] in open() }]
     }
 
     private var name: String { (database as NSString).lastPathComponent }
@@ -65,12 +65,12 @@ final class KeePassXCExtension: LauncherExtension {
     }
 
     private var mode: PanelMode {
-        PanelMode(name: Self.modeName, placeholder: placeholder) { [unowned self] q in
+        PanelMode(name: Self.modeName, placeholder: placeholder, search: { [unowned self] q in
             switch state {
             case .idle, .loading:
-                return PanelResults([PanelItem(title: "Unlocking \(name)…", iconPath: nil, keepsOpen: true, busy: true) {}])
+                return PanelResults([PanelItem(title: "Unlocking \(name)…", keepsOpen: true, busy: true) {}])
             case .failed(let message):
-                return PanelResults([PanelItem(title: message, iconPath: nil, symbol: "xmark.octagon",
+                return PanelResults([PanelItem(title: message, symbol: "xmark.octagon",
                                                kind: ItemKind(label: "Retry", standalone: true), keepsOpen: true) { [unowned self] in
                     state = .idle
                     open()
@@ -80,7 +80,7 @@ final class KeePassXCExtension: LauncherExtension {
                 let symbol = host.symbol(Self.qualified("search"), "key")
                 return PanelResults(count: shown.count) { [unowned self] i in
                     let entry = shown[i]
-                    var item = PanelItem(title: entry, iconPath: nil, symbol: symbol, kind: .password) { [unowned self] in fill(entry, paste: paste) }
+                    var item = PanelItem(title: entry, symbol: symbol, kind: .password) { [unowned self] in fill(entry, paste: paste) }
                     item.copy = ("Copy Password", { [unowned self] in fill(entry, paste: false) })
                     if pasteOther {
                         item.openInApp = (paste ? "Paste User Name" : "Copy User Name", { [unowned self] in fill(entry, paste: paste, attribute: "UserName") })
@@ -88,9 +88,7 @@ final class KeePassXCExtension: LauncherExtension {
                     return item
                 }
             }
-        } onClose: { [unowned self] in
-            host.root("")
-        }
+        }, onClose: host.backToRoot)
     }
 
     // MARK: keepassxc-cli
@@ -100,36 +98,11 @@ final class KeePassXCExtension: LauncherExtension {
          "/Applications/KeePassXC.app/Contents/MacOS/keepassxc-cli"].first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    private struct Output: Sendable {
-        let code: Int32
-        let stdout: String
-        let stderr: String
-    }
-
     /// Runs keepassxc-cli off the main thread, the master password on stdin.
-    private func run(_ command: String, _ args: [String], password: String) async -> Output {
-        guard let cli = Self.cli else { return Output(code: -1, stdout: "", stderr: "keepassxc-cli not found") }
+    private func run(_ command: String, _ args: [String], password: String) async -> Subprocess.Output {
+        guard let cli = Self.cli else { return Subprocess.Output(code: -1, stdout: "", stderr: "keepassxc-cli not found") }
         let key = keyFile.isEmpty ? [] : ["-k", keyFile]
-        let arguments = [command] + key + args
-        return await Task.detached(priority: .userInitiated) {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: cli)
-            p.arguments = arguments
-            let input = Pipe(), out = Pipe(), err = Pipe()
-            p.standardInput = input
-            p.standardOutput = out
-            p.standardError = err
-            do { try p.run() } catch { return Output(code: -1, stdout: "", stderr: error.localizedDescription) }
-            input.fileHandleForWriting.write(Data((password + "\n").utf8))
-            try? input.fileHandleForWriting.close()
-            // Read both pipes before waiting, so a full pipe can't stall the process.
-            async let stdout = out.fileHandleForReading.readDataToEndOfFile()
-            let stderr = err.fileHandleForReading.readDataToEndOfFile()
-            let data = await stdout
-            p.waitUntilExit()
-            return Output(code: p.terminationStatus, stdout: String(decoding: data, as: UTF8.self),
-                          stderr: String(decoding: stderr, as: UTF8.self))
-        }.value
+        return await Subprocess.capture(cli, [command] + key + args, input: Data((password + "\n").utf8))
     }
 
     private func load() {
@@ -165,7 +138,7 @@ final class KeePassXCExtension: LauncherExtension {
     }
 
     /// The message for a failed command; a wrong master password is forgotten so the next try asks again.
-    private func failure(_ r: Output) -> String {
+    private func failure(_ r: Subprocess.Output) -> String {
         if KeePassXC.isWrongPassword(r.stderr) {
             Keychain.delete(service: Self.keychainService, account: database)
             return "Wrong master password for \(name)"

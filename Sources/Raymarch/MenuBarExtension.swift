@@ -52,7 +52,7 @@ final class MenuBarExtension: LauncherExtension {
     }
 
     var commands: [Command] {
-        [Command(id: "search", title: "search", withText: { [unowned self] in
+        [Command(id: "search", withText: { [unowned self] in
             read()
             host.show(mode, $0)
         }) { [unowned self] in
@@ -106,11 +106,11 @@ final class MenuBarExtension: LauncherExtension {
                                  shortcut: entry.shortcut.isEmpty ? nil : entry.shortcut,
                                  restoresFocus: false) { [unowned self] in press(element, in: target) }
             }
-        }, onClose: { [unowned self] in host.root("") })
+        }, onClose: host.backToRoot)
     }
 
     private func note(_ text: String, symbol: String? = nil, busy: Bool = false) -> PanelResults {
-        PanelResults([PanelItem(title: text, iconPath: nil, symbol: symbol, keepsOpen: true, busy: busy) {}])
+        PanelResults([PanelItem(title: text, symbol: symbol, keepsOpen: true, busy: busy) {}])
     }
 
     /// Brings the app back to the front, then presses the item: an item such as Paste acts on the

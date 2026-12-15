@@ -4,3 +4,6 @@
 [submodule "Vault"]
 	path = Vault
 	url = https://github.com/SylvanFranklin/raymarch-vault.git
+[submodule "Vendor/Lua"]
+	path = Vendor/Lua
+	url = https://github.com/lua/lua.git

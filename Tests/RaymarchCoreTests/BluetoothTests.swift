@@ -52,4 +52,11 @@ import Testing
         let config = try Config.parse("[extensions.bluetooth]\nenabled = false")
         #expect(config.extensions["bluetooth"]?.enabled == false)
     }
+
+    @Test func usesNaturalNameOrderAndAddressForTies() {
+        let devices = [("BB", "Speaker 2"), ("CC", "Speaker 10"), ("AA", "Speaker 2")].map {
+            Bluetooth.Device(address: $0.0, name: $0.1, connected: false, major: 4, minor: 0)
+        }
+        #expect(Bluetooth.sorted(devices).map(\.address) == ["AA", "BB", "CC"])
+    }
 }

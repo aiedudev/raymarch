@@ -6,6 +6,9 @@ import RaymarchCore
 @MainActor
 struct PanelPrompt {
     let host: ExtensionHost
+    var namespace: String? = nil
+    private var promptName: String { namespace.map { $0 + "-prompt" } ?? Self.modeName }
+    private var fileName: String { namespace.map { $0 + "-prompt-file" } ?? Self.fileModeName }
     static let modeName = "prompt", fileModeName = "prompt-file"
 
     enum Field {
@@ -13,14 +16,15 @@ struct PanelPrompt {
         case text(String, String = "")
         /// Typed as dots; it can't be empty.
         case secret(String)
+        case masked(String, String)
 
         var name: String {
             switch self {
-            case .text(let name, _), .secret(let name): return name
+            case .text(let name, _), .secret(let name), .masked(let name, _): return name
             }
         }
-        var isSecret: Bool { if case .secret = self { return true } else { return false } }
-        var start: String { if case .text(_, let value) = self { return value } else { return "" } }
+        var isSecret: Bool { switch self { case .secret, .masked: return true; case .text: return false } }
+        var start: String { switch self { case .text(_, let value), .masked(_, let value): return value; case .secret: return "" } }
     }
 
     /// One row for each sentence, so a row is short enough to show whole.
@@ -29,13 +33,13 @@ struct PanelPrompt {
     }
 
     private func notes(_ info: String) -> [PanelItem] {
-        Self.lines(info).map { PanelItem(title: $0, iconPath: nil, symbol: "info.circle", keepsOpen: true) {} }
+        Self.lines(info).map { PanelItem(title: $0, symbol: "info.circle", keepsOpen: true) {} }
     }
 
     func confirm(_ title: String, button: String, symbol: String, cancel: (() -> Void)? = nil,
                  done: @escaping () -> Void) {
-        host.show(PanelMode(name: Self.modeName, placeholder: "confirm") { _ in
-            PanelResults([PanelItem(title: title, iconPath: nil, symbol: symbol,
+        host.show(PanelMode(name: promptName, placeholder: "confirm") { _ in
+            PanelResults([PanelItem(title: title, symbol: symbol,
                                     kind: ItemKind(label: button, standalone: true), keepsOpen: true, action: done)])
         } onClose: {
             if let cancel { cancel() } else { host.root("") }
@@ -60,10 +64,10 @@ struct PanelPrompt {
         let field = fields[values.count], last = values.count == fields.count - 1
         let host = host
         let heading = fields.count > 1 ? "\(title): \(field.name) (\(values.count + 1) of \(fields.count))" : title
-        var mode = PanelMode(name: Self.modeName, placeholder: field.name.lowercased()) { q in
+        var mode = PanelMode(name: promptName, placeholder: field.name.lowercased()) { q in
             let missing = field.isSecret && q.isEmpty
             let label = missing ? "Type the \(field.name.lowercased())" : last ? button : "Next"
-            let main = PanelItem(title: heading, iconPath: nil, symbol: symbol, kind: ItemKind(label: label, standalone: true), keepsOpen: true) {
+            let main = PanelItem(title: heading, symbol: symbol, kind: ItemKind(label: label, standalone: true), keepsOpen: true) {
                 guard !missing else { return }
                 if last { done(values + [q]) } else { step(title, info, fields, button, symbol, cancel, done, values + [q]) }
             }
@@ -136,17 +140,17 @@ struct PanelPrompt {
                 done(URL(fileURLWithPath: f.path))
             }
         }
-        let help = [PanelItem(title: title, iconPath: nil, symbol: "doc.badge.arrow.up", keepsOpen: true) {}] + notes(info)
-            + [PanelItem(title: "Type ~/ or / to look in a folder", iconPath: nil, symbol: "folder", keepsOpen: true) {}]
+        let help = [PanelItem(title: title, symbol: "doc.badge.arrow.up", keepsOpen: true) {}] + notes(info)
+            + [PanelItem(title: "Type ~/ or / to look in a folder", symbol: "folder", keepsOpen: true) {}]
         func rows(_ shown: [(found: Found, isFolder: Bool)], none: String) -> PanelResults {
-            let lead = shown.isEmpty ? [PanelItem(title: none, iconPath: nil, symbol: "questionmark.folder", keepsOpen: true) {}] : []
+            let lead = shown.isEmpty ? [PanelItem(title: none, symbol: "questionmark.folder", keepsOpen: true) {}] : []
             return PanelResults(count: lead.count + shown.count + help.count) { i in
                 if i < lead.count { return lead[i] }
                 let k = i - lead.count
                 return k < shown.count ? row(shown[k].found, isFolder: shown[k].isFolder) : help[k - shown.count]
             }
         }
-        let mode = PanelMode(name: Self.fileModeName, placeholder: types.isEmpty ? "file in ~/Downloads, or a path" : "\(kinds) file") { typed in
+        let mode = PanelMode(name: fileName, placeholder: types.isEmpty ? "file in ~/Downloads, or a path" : "\(kinds) file") { typed in
             // With no kinds there is nothing to ask Spotlight for: plain text narrows the Downloads folder.
             let q = types.isEmpty && !typed.hasPrefix("/") && !typed.hasPrefix("~") ? "~/Downloads/" + typed : typed
             if q.hasPrefix("/") || q.hasPrefix("~") {
@@ -172,7 +176,7 @@ struct PanelPrompt {
                 return rows(shown, none: types.isEmpty ? "No file here" : "No \(kinds) file or folder here")
             }
             guard let found = listing.found else {
-                return PanelResults([PanelItem(title: "Looking for \(kinds) files…", iconPath: nil, keepsOpen: true, busy: true) {}] + help)
+                return PanelResults([PanelItem(title: "Looking for \(kinds) files…", keepsOpen: true, busy: true) {}] + help)
             }
             let typed = q.trimmingCharacters(in: .whitespaces)
             let shown = typed.isEmpty ? found : Fuzzy.rank(typed, found, limit: .max, name: { $0.name })
@@ -183,7 +187,7 @@ struct PanelPrompt {
         if !types.isEmpty {
             Task {
                 listing.found = await Task.detached(priority: .userInitiated) { Self.find(types) }.value
-                host.refresh(Self.fileModeName)
+                host.refresh(fileName)
             }
         }
         return mode

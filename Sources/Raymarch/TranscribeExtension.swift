@@ -130,11 +130,11 @@ final class TranscribeExtension: LauncherExtension {
     func panelDidClose() { failure = nil }
 
     var commands: [Command] {
-        [Command(id: "record", title: "record", keepsOpen: keepOpen, release: { [unowned self] in release() }) { [unowned self] in toggle() },
-         Command(id: "record_send", title: "record_send", keepsOpen: keepOpen, release: { [unowned self] in release() }) { [unowned self] in toggle(submit: true) },
-         Command(id: "history", title: "history") { [unowned self] in openHistory() },
-         Command(id: "paste_last", title: "paste_last") { [unowned self] in pasteLast() },
-         Command(id: "models", title: "models") { [unowned self] in host.present(modelsMode, "") }]
+        [Command(id: "record", keepsOpen: keepOpen, release: { [unowned self] in release() }) { [unowned self] in toggle() },
+         Command(id: "record_send", keepsOpen: keepOpen, release: { [unowned self] in release() }) { [unowned self] in toggle(submit: true) },
+         Command(id: "history") { [unowned self] in openHistory() },
+         Command(id: "paste_last") { [unowned self] in pasteLast() },
+         Command(id: "models") { [unowned self] in host.present(modelsMode, "") }]
     }
 
     /// raymarch-transcribe: the configured path, else ~/.local/bin, /opt/homebrew/bin or /usr/local/bin.
@@ -515,7 +515,7 @@ final class TranscribeExtension: LauncherExtension {
         guard query.isEmpty else { return [] }
         let kind = ItemKind(label: "Transcribe", standalone: true)
         return models.filter(\.busy).map { m in
-            PanelItem(title: m.progressTitle, iconPath: nil, kind: kind, keepsOpen: true, working: true) { [unowned self] in
+            PanelItem(title: m.progressTitle, kind: kind, keepsOpen: true, working: true) { [unowned self] in
                 host.show(modelsMode, "")
             }
         } + state(kind)
@@ -525,13 +525,13 @@ final class TranscribeExtension: LauncherExtension {
         switch recording {
         // The microphone is live ~40 ms after start: show recording at once, not a spinner.
         case .starting, .recording:
-            return [PanelItem(title: "Recording… Enter stops and transcribes", iconPath: nil,
+            return [PanelItem(title: "Recording… Enter stops and transcribes",
                               symbol: host.symbol(Self.qualified("record"), "mic"), kind: kind) { [unowned self] in toggle() }]
         case .transcribing, .pasting:
-            return [PanelItem(title: "Transcribing…", iconPath: nil, kind: kind, keepsOpen: true, busy: true) {}]
+            return [PanelItem(title: "Transcribing…", kind: kind, keepsOpen: true, busy: true) {}]
         case .idle:
             guard let failure else { return [] }
-            return [PanelItem(title: failure, iconPath: nil, symbol: "xmark.octagon", kind: kind, keepsOpen: true) {}]
+            return [PanelItem(title: failure, symbol: "xmark.octagon", kind: kind, keepsOpen: true) {}]
         }
     }
 
@@ -555,21 +555,19 @@ final class TranscribeExtension: LauncherExtension {
                 host.refresh(Self.modelsModeName)
             }
             guard executable != nil else {
-                return PanelResults([PanelItem(title: Self.missing, iconPath: nil, symbol: "xmark.octagon", keepsOpen: true) {}])
+                return PanelResults([PanelItem(title: Self.missing, symbol: "xmark.octagon", keepsOpen: true) {}])
             }
             guard !models.isEmpty else {
                 let title = server == nil ? "raymarch-transcribe is not running: Enter starts it"
                     : "No model list yet: needs raymarch-transcribe 0.2.0 or later"
-                return PanelResults([PanelItem(title: title, iconPath: nil, symbol: "questionmark.circle", keepsOpen: true, action: restart)])
+                return PanelResults([PanelItem(title: title, symbol: "questionmark.circle", keepsOpen: true, action: restart)])
             }
             return PanelResults(models.map { m in
                 let title = m.state == "failed" && server == nil ? m.name + ": Enter tries again" : m.name
-                return PanelItem(title: title, iconPath: nil, symbol: Self.symbol(m), kind: ItemKind(label: m.status, standalone: true),
+                return PanelItem(title: title, symbol: Self.symbol(m), kind: ItemKind(label: m.status, standalone: true),
                                  keepsOpen: true, working: m.busy, action: restart)
             })
-        }, onClose: { [unowned self] in
-            host.root("")
-        })
+        }, onClose: host.backToRoot)
     }
 
     // MARK: History
@@ -599,9 +597,9 @@ final class TranscribeExtension: LauncherExtension {
         PanelMode(name: Self.modeName, placeholder: placeholder, search: { [unowned self] q in
             switch history {
             case .loading:
-                return PanelResults([PanelItem(title: "Loading transcriptions…", iconPath: nil, keepsOpen: true, busy: true) {}])
+                return PanelResults([PanelItem(title: "Loading transcriptions…", keepsOpen: true, busy: true) {}])
             case .failed(let message):
-                return PanelResults([PanelItem(title: message.isEmpty ? "raymarch-transcribe failed" : message, iconPath: nil,
+                return PanelResults([PanelItem(title: message.isEmpty ? "raymarch-transcribe failed" : message,
                                                symbol: "xmark.octagon", keepsOpen: true) {}])
             case .loaded(let all):
                 let shown = q.trimmingCharacters(in: .whitespaces).isEmpty ? all
@@ -610,7 +608,7 @@ final class TranscribeExtension: LauncherExtension {
                 return PanelResults(count: shown.count) { [unowned self] i in
                     let t = shown[i]
                     let title = t.text.replacingOccurrences(of: "\n", with: " ")
-                    return PanelItem(title: title, iconPath: nil, symbol: symbol, detail: {
+                    return PanelItem(title: title, symbol: symbol, detail: {
                         PanelDetail(id: t.id, preview: .text(t.text), information: [
                             ("Recorded", Self.dateFormat.string(from: t.date), nil),
                             ("Length", Transcripts.duration(t.duration), nil),
@@ -621,9 +619,7 @@ final class TranscribeExtension: LauncherExtension {
                     }
                 }
             }
-        }, onClose: { [unowned self] in
-            host.root("")
-        }, showsDetail: true)
+        }, onClose: host.backToRoot, showsDetail: true)
     }
 }
 

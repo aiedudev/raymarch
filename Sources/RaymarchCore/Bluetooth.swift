@@ -1,5 +1,4 @@
 import Foundation
-import CoreFoundation
 
 public enum Bluetooth {
     public struct Device: Sendable {
@@ -47,12 +46,21 @@ public enum Bluetooth {
     }
 
     public static func sorted(_ devices: [Device]) -> [Device] {
-        devices.sorted { a, b in
-            if a.connected != b.connected { return a.connected }
-            let order = a.name.localizedStandardCompare(b.name)
-            if order != .orderedSame { return order == .orderedAscending }
-            return a.address < b.address
+        // Cocoa supplies natural, localized name ordering, including ties.
+        var ranks = Array(repeating: 0, count: devices.count)
+        var previous: String?
+        var rank = 0
+        for i in devices.indices.sorted(by: { devices[$0].name.localizedStandardCompare(devices[$1].name) == .orderedAscending }) {
+            let name = devices[i].name
+            if previous?.localizedStandardCompare(name) != .orderedSame { rank += 1 }
+            ranks[i] = rank
+            previous = name
         }
+        let input: [[String: Any]] = devices.enumerated().map { i, device in
+            ["nameOrder": ranks[i], "address": device.address, "connected": device.connected]
+        }
+        guard let order = try? LuaPlugin.call("bluetooth:devices", "list", input, as: [Int].self) else { return [] }
+        return order.compactMap { $0 > 0 && $0 <= devices.count ? devices[$0 - 1] : nil }
     }
 
     public static func addressKey(_ address: String) -> String? {
@@ -65,44 +73,15 @@ public enum Bluetooth {
     public static func batteryLabels(from data: Data) -> [String: String] {
         guard let report = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let controllers = report["SPBluetoothDataType"] as? [[String: Any]] else { return [:] }
+        struct Reading: Decodable {
+            let address: String
+            let label: String
+        }
+        guard let readings = try? LuaPlugin.call("bluetooth:devices", "batteries", controllers, as: [Reading].self) else { return [:] }
         var labels: [String: String] = [:]
-        for controller in controllers {
-            guard let devices = controller["device_connected"] as? [[String: Any]] else { continue }
-            for device in devices {
-                // Each entry is keyed by its display name. Names need not be unique.
-                for case let info as [String: Any] in device.values {
-                    guard let address = info["device_address"] as? String,
-                          let key = addressKey(address), let label = batteryLabel(info) else { continue }
-                    labels[key] = label
-                }
-            }
+        for reading in readings {
+            if let key = addressKey(reading.address) { labels[key] = reading.label }
         }
         return labels
-    }
-
-    private static func batteryLabel(_ info: [String: Any]) -> String? {
-        var parts: [String] = []
-        if let main = percent(info["device_batteryLevelMain"]) { parts.append("\(main)%") }
-        for part in [("Left", "L"), ("Right", "R"), ("Case", "Case")] {
-            if let level = percent(info["device_batteryLevel\(part.0)"]) {
-                parts.append("\(part.1) \(level)%")
-            }
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private static func percent(_ value: Any?) -> Int? {
-        let number: Int?
-        switch value {
-        case let text as String:
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            number = Int(trimmed.hasSuffix("%") ? String(trimmed.dropLast()) : trimmed)
-        case let value as NSNumber where CFGetTypeID(value) != CFBooleanGetTypeID():
-            number = Int(value.stringValue)
-        default:
-            number = nil
-        }
-        guard let number, (0...100).contains(number) else { return nil }
-        return number
     }
 }

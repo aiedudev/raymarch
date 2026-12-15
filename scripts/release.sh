@@ -9,11 +9,19 @@ cd "$(dirname "$0")/.."
 
 TAP=${TAP:-SylvanFranklin/homebrew-raymarch}
 [ -z "$(git status --porcelain)" ] || { echo "release: commit your changes first" >&2; exit 1; }
-git push -q origin HEAD
+[ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)" ] || {
+  echo "release: push the release commit to origin/main first" >&2
+  exit 1
+}
 
 OUT=.build/release-app
 EMPTY=$(mktemp -d)
-APP=$(XDG_CONFIG_HOME="$EMPTY" SIGN_IDENTITY=self scripts/bundle.sh "$OUT" | tail -n 1)
+BUILD=$(XDG_CONFIG_HOME="$EMPTY" SIGN_IDENTITY=self scripts/bundle.sh "$OUT")
+APP=$(echo "$BUILD" | tail -n 1)
+# Check the actual signed modules and the standalone Lua helper before publishing.
+codesign --verify --deep --strict "$APP"
+XDG_CONFIG_HOME="$EMPTY" "$APP/Contents/MacOS/raymarch" --check >/dev/null
+"$APP/Contents/Helpers/lua" -e 'assert(_VERSION == "Lua 5.4")'
 rm -rf "$EMPTY"
 VERSION=$(defaults read "$PWD/$APP/Contents/Info" CFBundleShortVersionString)
 ZIP="$OUT/Raymarch-$VERSION.zip"

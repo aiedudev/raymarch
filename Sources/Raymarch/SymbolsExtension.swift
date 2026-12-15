@@ -28,7 +28,7 @@ final class SymbolsExtension: LauncherExtension {
 
     var commands: [Command] {
         SymbolKind.allCases.map { kind in
-            Command(id: kind.rawValue, title: kind.rawValue, keepsOpen: true,
+            Command(id: kind.rawValue, keepsOpen: true,
                     withText: { [unowned self] in host.show(mode(kind), $0) }) { [unowned self] in
                 host.present(mode(kind), "")
             }
@@ -54,13 +54,13 @@ final class SymbolsExtension: LauncherExtension {
             let found = catalog(kind).search(query, recent: recent(kind))
             return PanelResults(count: found.count) { [unowned self] index in
                 let entry = found[index]
-                return PanelItem(title: entry.name, iconPath: nil, gridText: entry.glyph, gridDetail: entry.codePoints,
+                return PanelItem(title: entry.name, gridText: entry.glyph, gridDetail: entry.codePoints,
                                  copy: ("Copy Symbol", { [unowned self] in copy(entry.glyph, kind) }), launchTitle: "Paste Symbol") { [unowned self] in
                     copy(entry.glyph, kind)
                     if AXIsProcessTrusted() { host.paste() }
                 }
             }
-        }, onClose: { [unowned self] in host.root("") }, gridCellSize: { [unowned self] in Double(settings?.cellSize ?? 52) })
+        }, onClose: host.backToRoot, gridCellSize: { [unowned self] in Double(settings?.cellSize ?? 52) })
     }
 
     private func copy(_ glyph: String, _ kind: SymbolKind) {

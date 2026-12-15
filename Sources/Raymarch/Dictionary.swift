@@ -45,7 +45,6 @@ final class Dictionary {
     }
 
     /// The text of a word's entry; nil = every active dictionary, in the order of Dictionary.app.
-    /// Safe on any thread: the word index reads the whole dictionary through it.
     nonisolated static func text(_ word: String, in dict: DCSDictionary?) -> String? {
         let length = (word as NSString).length
         return DCSCopyTextDefinition(dict, word as CFString, CFRange(location: 0, length: length))?

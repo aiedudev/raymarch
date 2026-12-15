@@ -76,19 +76,17 @@ final class ProcessMonitor {
 
     private func mode(_ listing: Listing) -> PanelMode {
         let list = listing.list
-        var mode = PanelMode(name: list.command, placeholder: list.placeholder) { [unowned self] query in
+        var mode = PanelMode(name: list.command, placeholder: list.placeholder, search: { [unowned self] query in
             if listing.watch == nil { watch(listing) }
             switch listing.snapshot {
             case nil:
-                return PanelResults([PanelItem(title: "Loading…", iconPath: nil, keepsOpen: true, busy: true) {}])
+                return PanelResults([PanelItem(title: "Loading…", keepsOpen: true, busy: true) {}])
             case .failure:
                 return PanelResults([message(list == .ports ? "Could not list ports" : "Could not list processes")])
             case .success(let snapshot):
                 return rows(snapshot, listing: listing, query: query)
             }
-        } onClose: { [unowned self] in
-            host.root("")
-        }
+        }, onClose: host.backToRoot)
         mode.onLeave = {
             listing.watch?.cancel()
             listing.watch = nil
@@ -152,22 +150,22 @@ final class ProcessMonitor {
                     let cpu = String(format: "%.1f%%", process.cpu)
                     let memory = formatMemory(process.residentKiB)
                     let icon = iconFields(name: process.name, appPath: process.appPath)
-                    let extra: [(title: String, keys: [String], run: () -> Void)] = [
-                        (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
+                    let extra: [PanelAction] = [
+                        PanelAction(title: "Terminate Process (Graceful)") { [unowned self] in
                             instantKill([process], signal: .terminate, listing: listing)
-                        }),
-                        (title: "Copy Process Name", keys: [], run: { [unowned self] in
+                        },
+                        PanelAction(title: "Copy Process Name") { [unowned self] in
                             Self.copyToPasteboard(process.name)
                             dismiss()
-                        }),
-                        (title: "Copy Full Path", keys: [], run: { [unowned self] in
+                        },
+                        PanelAction(title: "Copy Full Path") { [unowned self] in
                             Self.copyToPasteboard(process.path)
                             dismiss()
-                        }),
-                        (title: sortLabel, keys: [], run: { [unowned self] in
+                        },
+                        PanelAction(title: sortLabel) { [unowned self] in
                             listing.sortOrder = listing.sortOrder == .cpu ? .memory : .cpu
                             host.refresh(list.command)
-                        }),
+                        },
                     ]
                     let item = PanelItem(
                         title: process.appPath != nil ? group.name : process.name,
@@ -205,23 +203,23 @@ final class ProcessMonitor {
                     host.refresh(list.command)
                 }
 
-                let groupExtra: [(title: String, keys: [String], run: () -> Void)] = [
-                    (title: isExpanded ? "Collapse \(group.name)" : "Expand \(group.name)", keys: [], run: toggleExpand),
-                    (title: "Terminate All \(group.name) (\(group.processes.count))", keys: [], run: { [unowned self] in
+                let groupExtra: [PanelAction] = [
+                    PanelAction(title: isExpanded ? "Collapse \(group.name)" : "Expand \(group.name)", run: toggleExpand),
+                    PanelAction(title: "Terminate All \(group.name) (\(group.processes.count))") { [unowned self] in
                         instantKill(group.processes, signal: .terminate, listing: listing)
-                    }),
-                    (title: "Copy App Name", keys: [], run: { [unowned self] in
+                    },
+                    PanelAction(title: "Copy App Name") { [unowned self] in
                         Self.copyToPasteboard(group.name)
                         dismiss()
-                    }),
-                    (title: "Copy Full Path", keys: [], run: { [unowned self] in
+                    },
+                    PanelAction(title: "Copy Full Path") { [unowned self] in
                         Self.copyToPasteboard(groupPath)
                         dismiss()
-                    }),
-                    (title: sortLabel, keys: [], run: { [unowned self] in
+                    },
+                    PanelAction(title: sortLabel) { [unowned self] in
                         listing.sortOrder = listing.sortOrder == .cpu ? .memory : .cpu
                         host.refresh(list.command)
-                    }),
+                    },
                 ]
 
                 let header = PanelItem(
@@ -254,29 +252,29 @@ final class ProcessMonitor {
                     for child in children {
                         let childCPU = String(format: "%.1f%%", child.cpu)
                         let childMem = formatMemory(child.residentKiB)
-                        let childExtra: [(title: String, keys: [String], run: () -> Void)] = [
-                            (title: "Terminate Process (Graceful)", keys: [], run: { [unowned self] in
+                        let childExtra: [PanelAction] = [
+                            PanelAction(title: "Terminate Process (Graceful)") { [unowned self] in
                                 instantKill([child], signal: .terminate, listing: listing)
-                            }),
-                            (title: "Kill All \(group.name) (\(group.processes.count))", keys: [], run: { [unowned self] in
+                            },
+                            PanelAction(title: "Kill All \(group.name) (\(group.processes.count))") { [unowned self] in
                                 instantKill(group.processes, signal: .kill, listing: listing)
-                            }),
-                            (title: "Collapse \(group.name)", keys: [], run: { [unowned self] in
+                            },
+                            PanelAction(title: "Collapse \(group.name)") { [unowned self] in
                                 listing.expandedGroups.remove(groupKey)
                                 host.refresh(list.command)
-                            }),
-                            (title: "Copy Process Name", keys: [], run: { [unowned self] in
+                            },
+                            PanelAction(title: "Copy Process Name") { [unowned self] in
                                 Self.copyToPasteboard(child.name)
                                 dismiss()
-                            }),
-                            (title: "Copy Full Path", keys: [], run: { [unowned self] in
+                            },
+                            PanelAction(title: "Copy Full Path") { [unowned self] in
                                 Self.copyToPasteboard(child.path)
                                 dismiss()
-                            }),
-                            (title: sortLabel, keys: [], run: { [unowned self] in
+                            },
+                            PanelAction(title: sortLabel) { [unowned self] in
                                 listing.sortOrder = listing.sortOrder == .cpu ? .memory : .cpu
                                 host.refresh(list.command)
-                            }),
+                            },
                         ]
                         let childItem = PanelItem(
                             title: "  \(child.name)",
@@ -318,7 +316,7 @@ final class ProcessMonitor {
                            target: process, listing: listing, query: query)
             }
         case .ports:
-            let shown = snapshot.ports.filter { $0.matches(typed) }
+            let shown = ProcessLists.filtered(snapshot.ports, query: typed)
             guard !shown.isEmpty else { break }
             let processes = Swift.Dictionary(snapshot.processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
             let ids = shown.map { "\($0.transport.rawValue) \($0.port) \($0.pid) \(processes[$0.pid]?.identity ?? $0.name)" }
@@ -380,19 +378,19 @@ final class ProcessMonitor {
             let button: PanelItem
             switch state.step {
             case .confirm:
-                button = PanelItem(title: title, iconPath: nil, symbol: "exclamationmark.circle",
+                button = PanelItem(title: title, symbol: "exclamationmark.circle",
                                    kind: ItemKind(label: label, standalone: true), keepsOpen: true,
                                    launchTitle: signal.title) {
                     send(admin: false)
                 }
             case .administrator:
-                button = PanelItem(title: "Retry as administrator?", iconPath: nil, symbol: "lock",
+                button = PanelItem(title: "Retry as administrator?", symbol: "lock",
                                    kind: ItemKind(label: label, standalone: true), keepsOpen: true,
                                    launchTitle: "Retry as Administrator") {
                     send(admin: true)
                 }
             case .working:
-                button = PanelItem(title: "Sending \(signal.name)…", iconPath: nil, keepsOpen: true, busy: true) {}
+                button = PanelItem(title: "Sending \(signal.name)…", keepsOpen: true, busy: true) {}
             case .failed(let error):
                 button = message(error, action: back)
             }
@@ -432,7 +430,7 @@ final class ProcessMonitor {
     }
 
     private func message(_ title: String, action: @escaping () -> Void = {}) -> PanelItem {
-        PanelItem(title: title, iconPath: nil, symbol: "info.circle", keepsOpen: true, action: action)
+        PanelItem(title: title, symbol: "info.circle", keepsOpen: true, action: action)
     }
 
     // MARK: System calls (off the main thread)
@@ -457,6 +455,7 @@ final class ProcessMonitor {
     }
 
     private nonisolated static func send(_ signal: Signal, to target: ProcessLists.RunningProcess, admin: Bool) -> SignalResult {
+        guard target.pid > 0, !target.identity.isEmpty else { return .gone }
         let pid = String(target.pid)
         do {
             let current = try run("/bin/ps", ["-ww", "-p", pid, "-o", "lstart=,comm="])

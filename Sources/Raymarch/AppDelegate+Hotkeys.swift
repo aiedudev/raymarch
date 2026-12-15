@@ -15,42 +15,30 @@ extension AppDelegate {
     /// Writes a hotkey for an item into the config file (nil removes it), then reloads.
     /// Any other item using the same keys loses them. Returns a message for the footer.
     func setHotkey(_ combo: KeyCombo?, for target: HotkeyTarget) -> String {
-        let label: String
-        switch target {
-        case .app(let name): label = name
-        case .command(let id): label = commands.first { $0.id == id }?.title ?? id
-        }
+        let label = label(target)
         if let combo {
             let reserved = [config.hotkey] + [config.colorPicker.hotkey].compactMap { $0 }
             if reserved.contains(combo) { return "\(combo.symbols.joined()) is already a Raymarch shortcut" }
         }
-        guard let url = configURL, var text = try? String(contentsOf: url, encoding: .utf8) else {
-            return "Couldn't read the config"
-        }
-        func write(_ table: String, _ key: String, _ value: String?) {
-            text = ConfigWriter.set(text, table: table, key: key, value: value)
-        }
-        if let combo {
-            for (name, c) in config.appHotkeys where c == combo && target != .app(name) { write("hotkeys.apps", name, nil) }
-            for (id, c) in config.commandHotkeys where c == combo && target != .command(id) { write("hotkeys.commands", id, nil) }
-        }
-        switch target {
-        case .app(let name):
-            // Reuse the key as already written, so "safari" and "Safari" don't both end up in the file.
-            let key = config.appHotkeys.keys.first { $0.lowercased() == name.lowercased() } ?? name
-            write("hotkeys.apps", key, combo?.configString)
-        case .command(let id):
-            // Removing a hotkey the defaults set writes "" over it, so the default doesn't come back.
-            let fallback = Config.standard.commandHotkeys[id] == nil ? nil : ""
-            write("hotkeys.commands", id, combo?.configString ?? fallback)
-        }
-        do {
-            _ = try Config.parse(text)
-            try text.write(to: url, atomically: true, encoding: .utf8)
-        } catch {
-            return "Couldn't save: \(error)"
-        }
-        reloadNow()
+        if let error = editConfig({ text in
+            func write(_ table: String, _ key: String, _ value: String?) {
+                text = ConfigWriter.set(text, table: table, key: key, value: value)
+            }
+            if let combo {
+                for (name, c) in config.appHotkeys where c == combo && target != .app(name) { write("hotkeys.apps", name, nil) }
+                for (id, c) in config.commandHotkeys where c == combo && target != .command(id) { write("hotkeys.commands", id, nil) }
+            }
+            switch target {
+            case .app(let name):
+                // Reuse the key as already written, so "safari" and "Safari" don't both end up in the file.
+                let key = config.appHotkeys.keys.first { $0.lowercased() == name.lowercased() } ?? name
+                write("hotkeys.apps", key, combo?.configString)
+            case .command(let id):
+                // Removing a hotkey the defaults set writes "" over it, so the default doesn't come back.
+                let fallback = Config.standard.commandHotkeys[id] == nil ? nil : ""
+                write("hotkeys.commands", id, combo?.configString ?? fallback)
+            }
+        }) { return error }
         return combo.map { "\(label): \($0.symbols.joined(separator: " "))" } ?? "Removed hotkey for \(label)"
     }
 

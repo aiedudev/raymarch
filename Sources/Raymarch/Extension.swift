@@ -6,7 +6,8 @@ struct Command {
     /// Key under [commands.symbols] and [hotkeys.commands] in the config. An extension's commands
     /// are "<extension>:<name>", e.g. "keepassxc:search"; it gives only the name and the prefix is added.
     var id: String
-    var title: String
+    var customTitle: String? = nil
+    var title: String { customTitle ?? id }
     var keepsOpen = false
     /// A symbol that replaces the configured one while it returns one, e.g. to show that the command is on.
     var stateSymbol: (() -> String?)? = nil
@@ -40,7 +41,7 @@ protocol LauncherExtension: AnyObject {
     /// Throwing leaves the extension off and logs why.
     func apply(_ settings: ExtensionSettings) throws
     /// Its commands, with ids that are just the name, e.g. "search"; the launcher adds "<id>:" and shows
-    /// that as the command's name, so the title given here is not shown.
+    /// that as the default name unless the command provides a custom title.
     var commands: [Command] { get }
     /// Rows shown first for a query, e.g. a calculation's answer. Runs on every keystroke (and with an
     /// empty query when the launcher opens), so keep it cheap.
@@ -61,7 +62,7 @@ extension LauncherExtension {
 
     /// Its commands with their ids qualified; the qualified id is also the name shown, e.g. "spotify:play_pause".
     var qualifiedCommands: [Command] {
-        commands.map { var c = $0; c.id = "\(c.scope ?? Self.id):\(c.id)"; c.title = c.id; return c }
+        commands.map { var c = $0; c.id = "\(c.scope ?? Self.id):\(c.id)"; return c }
     }
     func apply(_ settings: ExtensionSettings) throws {}
     var commands: [Command] { [] }
@@ -82,6 +83,7 @@ struct ExtensionHost {
     let show: (PanelMode, _ query: String) -> Void
     /// Opens (or returns to) the root search with this text typed, the cursor at its end.
     let root: (_ query: String) -> Void
+    func backToRoot() { root("") }
     /// Replaces the search text and searches again.
     let setQuery: (String) -> Void
     /// Searches again in place if the panel is showing the named mode, e.g. once data has loaded.
@@ -97,12 +99,14 @@ struct ExtensionHost {
     let warming: () -> Bool
     /// Everything the root search lists, in two arrays of one length: the keys ("app:<path>",
     /// "command:<id>") and the names shown. The same arrays until the apps or the config change.
-    let catalog: () -> (keys: [String], names: [String])
+    let catalog: () -> (keys: [String], names: [String], descriptions: [String: String])
     /// How many times a catalog key was run, by the launcher or a hotkey, since the counts began.
     let uses: (_ key: String) -> Int
     /// The root search's own rows for these keys, in this order, `limit` at most. A key that the search
     /// under way already lists by name, or that is not in the catalog, gets no row.
     let catalogRows: (_ keys: [String], _ limit: Int) -> [PanelItem]
+    /// Discard password/prompt rows and previews without bringing a hidden launcher forward.
+    let clearSecrets: () -> Void
     /// The launcher's look under [appearance], for an extension that draws outside the launcher.
     let appearance: () -> Config.Appearance
 }

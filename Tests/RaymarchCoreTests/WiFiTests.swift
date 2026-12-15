@@ -28,4 +28,17 @@ import Testing
         #expect(try s.string("placeholder") == "join a network")
         #expect(try s.double("clear_after") == 30)
     }
+
+    @Test func signalBucketsUseFloorAndKeepFirstAccessPointOnTies() {
+        let seen = [
+            WiFi.Network(ssid: "Alpha", rssi: -51, secure: true),
+            WiFi.Network(ssid: "Zulu", rssi: -50, secure: false),
+            WiFi.Network(ssid: "Zulu", rssi: -50, secure: true),
+            WiFi.Network(ssid: "Cafe\u{301}", rssi: -90, secure: false),
+            WiFi.Network(ssid: "Café", rssi: -80, secure: true),
+        ]
+        let rows = WiFi.list(seen, known: ["Café"], current: nil)
+        #expect(rows.map(\.ssid) == ["Café", "Zulu", "Alpha"])
+        #expect(rows.map(\.secure) == [true, false, true])
+    }
 }

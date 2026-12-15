@@ -31,7 +31,7 @@ final class HerdrExtension: LauncherExtension {
         read: { [unowned self] a in
             guard let cli else { return nil }
             return {
-                let r = await Subprocess.run(cli, ["read", a.address])
+                let r = await Self.run(cli, "read", address: a.address, errors: false)
                 return r.ok ? String(decoding: r.data, as: UTF8.self) : nil
             }
         }))
@@ -65,7 +65,7 @@ final class HerdrExtension: LauncherExtension {
     private func send(_ text: String, to a: HerdrAgents.Agent) {
         guard let cli else { return }
         Task {
-            let out = await Self.run(cli, ["send", a.address, text])
+            let out = await Self.run(cli, "send", address: a.address, text: text)
             if !out.ok { NSLog("raymarch: hc send to \(a.address) failed: \(String(decoding: out.data, as: UTF8.self))") }
         }
     }
@@ -74,7 +74,7 @@ final class HerdrExtension: LauncherExtension {
     private func show(_ a: HerdrAgents.Agent) {
         let appCLI = appCLI
         Task {
-            if let appCLI { _ = await Self.run(appCLI, ["do", "agent.focus", "--terminal", a.address]) }
+            if let appCLI { _ = await Self.run(appCLI, "focus", address: a.address) }
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: AgentRows.herdrID) {
                 _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             }
@@ -83,13 +83,13 @@ final class HerdrExtension: LauncherExtension {
 
     /// The live agents, each with the title it gave its terminal, which `hc ls` leaves out.
     nonisolated private static func agents(_ cli: String) async -> [HerdrAgents.Agent]? {
-        let list = await run(cli, ["ls", "--json"])
+        let list = await run(cli, "list")
         guard list.ok else { return nil }
         let agents = HerdrAgents.agents(listing: list.data)
         let titles = await withTaskGroup(of: (Int, String?).self) { group in
             for (i, a) in agents.enumerated() {
                 group.addTask {
-                    let got = await run(cli, ["get", a.address, "--json"])
+                    let got = await run(cli, "get", address: a.address)
                     return (i, got.ok ? HerdrAgents.title(get: got.data, app: a.app) : nil)
                 }
             }
@@ -99,7 +99,12 @@ final class HerdrExtension: LauncherExtension {
     }
 
     /// Runs a Herdr command; what it writes to stderr is part of the reply, for the log.
-    nonisolated private static func run(_ exe: String, _ args: [String]) async -> Subprocess.Reply {
-        await Subprocess.run(exe, args, errors: true)
+    nonisolated private static func run(_ exe: String, _ method: String, address: String = "", text: String = "",
+                                       errors: Bool = true) async -> Subprocess.Reply {
+        let input = ["address": address, "text": text]
+        guard let args = try? LuaPlugin.call("herdr:agents", method, input, as: [String].self), !args.isEmpty else {
+            return Subprocess.Reply(ok: false, data: Data())
+        }
+        return await Subprocess.run(exe, args, errors: errors)
     }
 }

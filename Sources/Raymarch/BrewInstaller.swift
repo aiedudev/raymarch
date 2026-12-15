@@ -50,9 +50,14 @@ final class BrewInstaller {
             update(key, .failed("Homebrew not found"))
             return
         }
+        guard let arguments = Brew.arguments(action, args) else {
+            logs[key] = ["Couldn't prepare brew command"]
+            update(key, .failed("Couldn't prepare brew command"))
+            return
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: brew)
-        process.arguments = [action.rawValue] + args
+        process.arguments = arguments
         var env = ProcessInfo.processInfo.environment
         env["NONINTERACTIVE"] = "1"
         env["HOMEBREW_NO_ENV_HINTS"] = "1"
@@ -97,28 +102,23 @@ final class BrewInstaller {
         var lines = text.components(separatedBy: CharacterSet(charactersIn: "\r\n"))
         text = lines.removeLast()
         pending[key] = text
-        var latest: String?
-        for line in lines {
-            append(line, to: key)
-            if Brew.isError(line), let s = Brew.status(forLine: line) { lastError[key] = s }
-            if let s = Brew.status(forLine: line) { latest = s }
-        }
-        if let latest, case .running = jobs[key] { update(key, .running(latest)) }
+        for line in lines { append(line, to: key) }
+        let progress = Brew.progress(lines)
+        if let reason = progress?.reason { lastError[key] = reason }
+        if let latest = progress?.latest, case .running = jobs[key] { update(key, .running(latest)) }
     }
 
     private func finish(_ key: String, code: Int32, action: Brew.Action, args: [String]) {
         if let tail = pending[key] { append(tail, to: key) }
         append(code == 0 ? "[exited 0]" : "[exited with status \(code)]", to: key)
-        if let tail = pending[key], let s = Brew.status(forLine: tail) {
-            if Brew.isError(tail) { lastError[key] = s }
-            if case .running = jobs[key] { jobs[key] = .running(s) }
+        if let tail = pending[key], let progress = Brew.progress([tail]) {
+            if let reason = progress.reason { lastError[key] = reason }
+            if let latest = progress.latest, case .running = jobs[key] { jobs[key] = .running(latest) }
         }
         pending[key] = nil
         let last: String? = if case .running(let s) = jobs[key] { s } else { nil }
         if code == 0 {
-            let name = args.isEmpty ? "everything" : args.joined(separator: " ")
-            let telling = action != .upgrade && last.map { $0.hasPrefix("Installed") || $0.hasPrefix("Removed") || $0.contains("already installed") } ?? false
-            update(key, .done(telling ? last! : "\(action.past) \(name)"))
+            update(key, .done(Brew.completion(action, args, last: last)))
         } else {
             update(key, .failed(lastError[key] ?? "brew exited with status \(code)"))
         }

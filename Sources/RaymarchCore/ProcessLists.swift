@@ -5,7 +5,7 @@ public enum ProcessLists {
         case cpu, memory
     }
 
-    public struct RunningProcess: Sendable {
+    public struct RunningProcess: Decodable, Sendable {
         public let pid: Int32
         public let name: String
         /// Full executable path as reported by `ps` (`comm`).
@@ -176,22 +176,19 @@ public enum ProcessLists {
         }
     }
 
-    public struct ListeningPort: Hashable, Sendable {
+    public struct ListeningPort: Decodable, Hashable, Sendable {
         public let pid: Int32
         public let name: String
         public let transport: Transport
         public let port: UInt16
 
-        public enum Transport: String, Sendable { case tcp = "TCP", udp = "UDP" }
+        public enum Transport: String, Decodable, Sendable { case tcp = "TCP", udp = "UDP" }
 
         public func matches(_ query: String) -> Bool {
-            if query.isEmpty { return true }
-            if let number = UInt16(query) { return port == number }
-            return name.localizedCaseInsensitiveContains(query) || transport.rawValue.localizedCaseInsensitiveContains(query)
+            !ProcessLists.filtered([self], query: query).isEmpty
         }
     }
 
-    /// Parses ps -axww -o pid=,pcpu=,rss=,lstart=,comm= in the C locale.
     public static func processes(_ output: String) -> [RunningProcess] {
         output.split(whereSeparator: \.isNewline).compactMap { line -> RunningProcess? in
             let fields = line.split(maxSplits: 3, whereSeparator: \.isWhitespace)
@@ -210,28 +207,33 @@ public enum ProcessLists {
         }
     }
 
-    /// Parses lsof -F0pcPn. Each process or file ends with a newline, and each field with a NUL.
-    /// Collapse sockets that have the same transport, port and owner (e.g. IPv4 and IPv6).
     public static func listeningPorts(_ output: String) -> [ListeningPort] {
-        var ports: Set<ListeningPort> = []
-        var pid: Int32?
-        var name: String?
-        for record in output.split(separator: "\n") {
-            let fields = record.split(separator: "\0")
-            guard let first = fields.first else { continue }
-            if first.first == "p" {
-                pid = Int32(first.dropFirst())
-                name = fields.first(where: { $0.first == "c" }).map { String($0.dropFirst()) }
-                continue
-            }
-            guard first.first == "f", let pid, pid > 0, let name, !name.isEmpty,
-                  let proto = fields.first(where: { $0.first == "P" }),
-                  let transport = ListeningPort.Transport(rawValue: String(proto.dropFirst())),
-                  let endpoint = fields.first(where: { $0.first == "n" }),
-                  !endpoint.contains("->"), let colon = endpoint.lastIndex(of: ":"),
-                  let port = UInt16(endpoint[endpoint.index(after: colon)...]), port > 0 else { continue }
-            ports.insert(ListeningPort(pid: pid, name: name, transport: transport, port: port))
+        let rows = (try? LuaPlugin.call("macos:ports", "parse", ["raw": output], as: [ListeningPort].self)) ?? []
+        return rows.filter { $0.pid > 0 }
+    }
+
+    public static func filtered(_ rows: [RunningProcess], query: String) -> [RunningProcess] {
+        filtered(rows, query: query, plugin: "macos:procs") {
+            ["pid": Int($0.pid), "name": folded($0.name)]
         }
-        return ports.sorted { ($0.port, $0.transport.rawValue, $0.pid, $0.name) < ($1.port, $1.transport.rawValue, $1.pid, $1.name) }
+    }
+
+    public static func filtered(_ rows: [ListeningPort], query: String) -> [ListeningPort] {
+        filtered(rows, query: query, plugin: "macos:ports") {
+            ["port": Int($0.port), "name": folded($0.name), "transport": $0.transport.rawValue]
+        }
+    }
+
+    // Lua's string library only folds ASCII. Normalize both sides before a literal search.
+    private static func folded(_ text: String) -> String {
+        text.folding(options: .caseInsensitive, locale: .current).precomposedStringWithCanonicalMapping
+    }
+
+    private static func filtered<Row>(_ rows: [Row], query: String, plugin: String,
+                                      fields: (Row) -> [String: Any]) -> [Row] {
+        guard !query.isEmpty else { return rows }
+        let input: [String: Any] = ["query": folded(query), "rows": rows.map(fields)]
+        let indices = (try? LuaPlugin.call(plugin, "filter", input, as: [Int].self)) ?? []
+        return indices.compactMap { $0 > 0 && $0 <= rows.count ? rows[$0 - 1] : nil }
     }
 }

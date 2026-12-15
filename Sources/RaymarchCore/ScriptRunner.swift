@@ -17,7 +17,8 @@ public enum ScriptRunner {
     }
 
     static func execute(_ script: ScriptCommand, query: String, shell: String, home: URL,
-                        environment inherited: [String: String] = ProcessInfo.processInfo.environment) -> Result<String, Failure> {
+                        environment inherited: [String: String] = ProcessInfo.processInfo.environment,
+                        checkLua: Bool = false) -> Result<String, Failure> {
         guard !query.contains("\0") else { return .failure(Failure(message: "Text contains a null character")) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: shell)
@@ -29,20 +30,36 @@ public enum ScriptRunner {
         } ?? home
         process.standardInput = FileHandle.nullDevice
 
-        switch (shell as NSString).lastPathComponent {
-        case "fish":
-            // Load fish's login environment and use a shell that supports $1.
-            process.arguments = ["-lc", "exec /bin/sh -c \"$argv[1]\" raymarch \"$argv[2]\"", script.shellCommand, query]
-        case "csh", "tcsh":
-            // These shells take -l on its own. Give the login shell a single command on stdin.
-            environment["RAYMARCH_SCRIPT_COMMAND"] = script.shellCommand
-            let input = Pipe()
-            input.fileHandleForWriting.write(Data("exec /bin/sh -c \"$RAYMARCH_SCRIPT_COMMAND\" raymarch \"$RAYMARCH_QUERY\" < /dev/null\n".utf8))
-            input.fileHandleForWriting.closeFile()
-            process.standardInput = input
-            process.arguments = ["-l"]
-        default:
-            process.arguments = ["-lc", script.shellCommand, "raymarch", query]
+        if let lua = script.lua {
+            guard let interpreter = LuaCommands.interpreter else {
+                return .failure(Failure(message: "Install Lua with brew install lua"))
+            }
+            process.executableURL = URL(fileURLWithPath: interpreter)
+            process.arguments = ["-E", "-e", LuaCommands.bootstrap]
+            environment["RAYMARCH_LUA_FILE"] = lua.file.path
+            environment["RAYMARCH_ITEMS"] = script.isList ? "1" : "0"
+            environment["RAYMARCH_CHECK"] = checkLua ? "1" : "0"
+            do {
+                let input = try Capture()
+                try input.writer.write(contentsOf: lua.source)
+                process.standardInput = input.reader
+            } catch { return .failure(Failure(message: error.localizedDescription)) }
+        } else {
+            switch (shell as NSString).lastPathComponent {
+            case "fish":
+                // Load fish's login environment and use a shell that supports $1.
+                process.arguments = ["-lc", "exec /bin/sh -c \"$argv[1]\" raymarch \"$argv[2]\"", script.shellCommand, query]
+            case "csh", "tcsh":
+                // These shells take -l on its own. Give the login shell a single command on stdin.
+                environment["RAYMARCH_SCRIPT_COMMAND"] = script.shellCommand
+                let input = Pipe()
+                input.fileHandleForWriting.write(Data("exec /bin/sh -c \"$RAYMARCH_SCRIPT_COMMAND\" raymarch \"$RAYMARCH_QUERY\" < /dev/null\n".utf8))
+                input.fileHandleForWriting.closeFile()
+                process.standardInput = input
+                process.arguments = ["-l"]
+            default:
+                process.arguments = ["-lc", script.shellCommand, "raymarch", query]
+            }
         }
         process.environment = environment
 

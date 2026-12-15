@@ -47,7 +47,7 @@ final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegat
     }
 
     var commands: [Command] {
-        [Command(id: "join", title: "join", keepsOpen: true) { [unowned self] in open() }]
+        [Command(id: "join", keepsOpen: true) { [unowned self] in open() }]
     }
 
     func panelDidClose() { stopWatching() }
@@ -140,18 +140,18 @@ final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegat
         PanelMode(name: Self.listName, placeholder: placeholder) { [unowned self] q in
             switch state {
             case .scanning:
-                return PanelResults([PanelItem(title: "Scanning…", iconPath: nil, keepsOpen: true, busy: true) {}])
+                return PanelResults([PanelItem(title: "Scanning…", keepsOpen: true, busy: true) {}])
             case .off:
-                return PanelResults([PanelItem(title: "Wi-Fi is off", iconPath: nil, symbol: "wifi.slash",
+                return PanelResults([PanelItem(title: "Wi-Fi is off", symbol: "wifi.slash",
                                                kind: ItemKind(label: "Turn On", standalone: true), keepsOpen: true) { [unowned self] in turnOn() }])
             case .unnamed:
-                return PanelResults([PanelItem(title: "Allow Location Services for Raymarch to see network names", iconPath: nil,
+                return PanelResults([PanelItem(title: "Allow Location Services for Raymarch to see network names",
                                                symbol: "location.slash", kind: ItemKind(label: "Open Settings", standalone: true),
                                                restoresFocus: false) {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!)
                 }])
             case .failed(let message):
-                return PanelResults([PanelItem(title: message, iconPath: nil, symbol: "xmark.octagon",
+                return PanelResults([PanelItem(title: message, symbol: "xmark.octagon",
                                                kind: ItemKind(label: "Retry", standalone: true), keepsOpen: true) { [unowned self] in
                     state = .scanning
                     host.refresh(Self.listName)
@@ -159,7 +159,7 @@ final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegat
                 }])
             case .loaded(let list):
                 if list.isEmpty {
-                    return PanelResults([PanelItem(title: "No networks in range", iconPath: nil, symbol: "wifi.slash", keepsOpen: true) {}])
+                    return PanelResults([PanelItem(title: "No networks in range", symbol: "wifi.slash", keepsOpen: true) {}])
                 }
                 let shown = q.trimmingCharacters(in: .whitespaces).isEmpty ? list : Fuzzy.rank(q, list, limit: .max, name: \.ssid)
                 return PanelResults(count: shown.count) { [unowned self] i in row(shown[i]) }
@@ -181,19 +181,19 @@ final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegat
 
     private func plainRow(_ n: WiFi.Network) -> PanelItem {
         if joining == n.ssid {
-            return PanelItem(title: "Joining \(n.ssid)", iconPath: nil, kind: ItemKind(label: "Joining", standalone: true),
+            return PanelItem(title: "Joining \(n.ssid)", kind: ItemKind(label: "Joining", standalone: true),
                              keepsOpen: true, busy: true) {}
         }
         if let problem = problems[n.ssid] {
-            return PanelItem(title: n.ssid, iconPath: nil, symbol: "xmark.octagon", kind: ItemKind(label: problem, standalone: true),
+            return PanelItem(title: n.ssid, symbol: "xmark.octagon", kind: ItemKind(label: problem, standalone: true),
                              keepsOpen: true) { [unowned self] in choose(n) }
         }
         if n.current {
-            return PanelItem(title: n.ssid, iconPath: nil, symbol: "checkmark.circle", kind: ItemKind(label: n.label, standalone: true),
+            return PanelItem(title: n.ssid, symbol: "checkmark.circle", kind: ItemKind(label: n.label, standalone: true),
                              keepsOpen: true) {}
         }
         let symbol = n.secure && !n.known ? "lock" : host.symbol(Self.qualified("join"), "wifi")
-        return PanelItem(title: n.ssid, iconPath: nil, symbol: symbol, kind: ItemKind(label: n.label, standalone: true),
+        return PanelItem(title: n.ssid, symbol: symbol, kind: ItemKind(label: n.label, standalone: true),
                          keepsOpen: true) { [unowned self] in choose(n) }
     }
 
@@ -255,17 +255,17 @@ final class WiFiExtension: NSObject, LauncherExtension, CLLocationManagerDelegat
     private func passwordMode(_ n: WiFi.Network) -> PanelMode {
         PanelMode(name: Self.passwordName, placeholder: "password for \(n.ssid)") { [unowned self] q in
             if joining == n.ssid {
-                return PanelResults([PanelItem(title: "Joining \(n.ssid)", iconPath: nil, keepsOpen: true, busy: true) {}])
+                return PanelResults([PanelItem(title: "Joining \(n.ssid)", keepsOpen: true, busy: true) {}])
             }
             var rows: [PanelItem] = []
             if let problem = problems[n.ssid] {
-                rows.append(PanelItem(title: problem, iconPath: nil, symbol: "xmark.octagon", keepsOpen: true) {})
+                rows.append(PanelItem(title: problem, symbol: "xmark.octagon", keepsOpen: true) {})
             }
             if q.isEmpty {
-                if rows.isEmpty { rows.append(PanelItem(title: "Type the password for \(n.ssid)", iconPath: nil, symbol: "lock", keepsOpen: true) {}) }
+                if rows.isEmpty { rows.append(PanelItem(title: "Type the password for \(n.ssid)", symbol: "lock", keepsOpen: true) {}) }
             } else {
                 // The title never repeats the password, so it is on screen only in the search field.
-                rows.insert(PanelItem(title: "Join \(n.ssid)", iconPath: nil, symbol: host.symbol(Self.qualified("join"), "wifi"),
+                rows.insert(PanelItem(title: "Join \(n.ssid)", symbol: host.symbol(Self.qualified("join"), "wifi"),
                                       kind: ItemKind(label: "\(q.count) characters", standalone: true), keepsOpen: true) { [unowned self] in
                     join(n, password: q)
                 }, at: 0)

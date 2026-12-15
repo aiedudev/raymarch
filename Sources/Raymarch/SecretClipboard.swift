@@ -4,19 +4,29 @@ import AppKit
 /// clipboard history) skip them, and cleared after a time if still there.
 @MainActor
 enum SecretClipboard {
-    static func copy(_ secret: String, clearAfter: Double) {
-        let pb = NSPasteboard.general
+    private static let ownerType = NSPasteboard.PasteboardType("dev.raymarch.secret-owner")
+    private static var owner: (token: String, pasteboard: NSPasteboard)?
+
+    static func clearOwned() {
+        guard let owner else { return }
+        if owner.pasteboard.string(forType: ownerType) == owner.token { owner.pasteboard.clearContents() }
+        self.owner = nil
+    }
+
+    static func copy(_ secret: String, clearAfter: Double, pasteboard pb: NSPasteboard = .general) {
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
         let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
         pb.clearContents()
-        pb.declareTypes([.string, concealed, transient], owner: nil)
+        let token = UUID().uuidString
+        owner = (token, pb)
+        pb.declareTypes([.string, concealed, transient, ownerType], owner: nil)
         pb.setString(secret, forType: .string)
         pb.setString("", forType: concealed)
         pb.setString("", forType: transient)
+        pb.setString(token, forType: ownerType)
         guard clearAfter > 0 else { return }
-        let change = pb.changeCount
         DispatchQueue.main.asyncAfter(deadline: .now() + clearAfter) {
-            if pb.changeCount == change { pb.clearContents() }
+            if pb.string(forType: ownerType) == token { pb.clearContents() }
         }
     }
 }

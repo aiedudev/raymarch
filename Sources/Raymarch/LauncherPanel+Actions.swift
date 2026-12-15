@@ -7,7 +7,7 @@ extension LauncherPanel {
         guard a.footer else { return }
         // Menu commands are offered right to left before "Actions" in menu order, while they fit. Moving
         // the selection mostly leaves the same ones: then the footer stays as it is and takes the new actions.
-        let shownEntries = overlay == .none ? menuEntries.filter(\.inFooter) : []
+        let shownEntries = overlay == .none ? menuEntries(footerOnly: true) : []
         let state = FooterState(height: height, status: statusText,
                                 hints: shownEntries.map { FooterState.Hint(title: $0.title, keys: $0.keys) },
                                 back: mode.onClose != nil)
@@ -105,7 +105,7 @@ extension LauncherPanel {
         case .none: entries = []
         }
         // The search text matches no action: one dimmed row says so.
-        let noMatch = searching && entries.isEmpty && !menuEntries.isEmpty
+        let noMatch = searching && entries.isEmpty && selected < results.count
         if noMatch { entries = [MenuEntry(title: "No actions", keys: []) {}] }
         actionsMenuView.isHidden = entries.isEmpty
         guard !entries.isEmpty else { return }
@@ -144,42 +144,50 @@ extension LauncherPanel {
 
     /// The actions the menu shows: all of them, or those its search text matches, best match first.
     var shownEntries: [MenuEntry] {
-        let all = menuEntries
+        let all = menuEntries()
         guard config.appearance.actionsSearch, !menuQuery.isEmpty else { return all }
         return ActionSearch.matching(menuQuery, in: all.map(\.title)).map { all[$0] }
     }
 
-    /// What the actions menu offers for the selected item.
-    private var menuEntries: [MenuEntry] {
+    /// The footer changes on every selection. Skip building shortcuts and actions that
+    /// are only used when the menu itself opens.
+    private func menuEntries(footerOnly: Bool = false) -> [MenuEntry] {
         guard selected < results.count else { return [] }
         let item = results[selected]
-        var entries = [MenuEntry(title: item.launchTitle, keys: config.keybinds.launch.first?.symbols ?? [], inFooter: false) {
-            [unowned self] in
-            overlay = .none
-            launchSelected()
-        }]
-        if let forceKill = item.forceKill {
-            entries.append(MenuEntry(title: "Force Kill", keys: config.keybinds.forceQuit.first?.symbols ?? [], inFooter: false) {
+        var entries: [MenuEntry] = []
+        if !footerOnly {
+            entries.append(MenuEntry(title: item.launchTitle, keys: config.keybinds.launch.first?.symbols ?? []) {
+                [unowned self] in
+                overlay = .none
+                launchSelected()
+            })
+        }
+        for action in item.extraActions where !footerOnly || action.shortcut != nil {
+            entries.append(MenuEntry(title: action.title, keys: action.keys) { [unowned self] in
+                overlay = .none
+                action.run()
+            })
+        }
+        if !footerOnly, let forceKill = item.forceKill {
+            entries.append(MenuEntry(title: "Force Kill", keys: config.keybinds.forceQuit.first?.symbols ?? []) {
                 [unowned self] in
                 overlay = .none
                 forceKill()
             })
         }
-        if let target = item.hotkeyTarget {
-            // An app's footer shows only Actions; its actions are all in the menu.
-            entries.append(MenuEntry(title: "Set Hotkey", keys: config.keybinds.setHotkey.first?.symbols ?? [],
-                                     inFooter: item.quit == nil) {
+        if let target = item.hotkeyTarget, !footerOnly || item.quit == nil {
+            entries.append(MenuEntry(title: "Set Hotkey", keys: config.keybinds.setHotkey.first?.symbols ?? []) {
                 [unowned self] in startRecording(target, title: item.title)
             })
-            if hotkeyFor(target) != nil {
-                entries.append(MenuEntry(title: "Remove Hotkey", keys: [], inFooter: false) { [unowned self] in
+            if !footerOnly, hotkeyFor(target) != nil {
+                entries.append(MenuEntry(title: "Remove Hotkey", keys: []) { [unowned self] in
                     overlay = .none
                     showStatus(onRemoveHotkey(target))
                 })
             }
         }
-        if let close = item.closeAgent {
-            entries.append(MenuEntry(title: close.title, keys: config.keybinds.closeAgent.first?.symbols ?? [], inFooter: false) {
+        if !footerOnly, let close = item.closeAgent {
+            entries.append(MenuEntry(title: close.title, keys: config.keybinds.closeAgent.first?.symbols ?? []) {
                 [unowned self] in
                 overlay = .none
                 close.run()
@@ -202,32 +210,26 @@ extension LauncherPanel {
                 [unowned self] in copySelected()
             })
         }
-        for extra in item.extraActions {
-            entries.append(MenuEntry(title: extra.title, keys: extra.keys, inFooter: false) {
-                [unowned self] in
-                overlay = .none
-                extra.run()
-            })
-        }
+        if footerOnly { return entries }
         if let uninstall = item.uninstall {
-            entries.append(MenuEntry(title: "Uninstall", keys: config.keybinds.uninstall.first?.symbols ?? [], inFooter: false) {
+            entries.append(MenuEntry(title: "Uninstall", keys: config.keybinds.uninstall.first?.symbols ?? []) {
                 [unowned self] in
                 overlay = .none
                 uninstall()
             })
         }
         if item.bury != nil {
-            entries.append(MenuEntry(title: "Bury", keys: config.keybinds.bury.first?.symbols ?? [], inFooter: false) {
+            entries.append(MenuEntry(title: "Bury", keys: config.keybinds.bury.first?.symbols ?? []) {
                 [unowned self] in burySelected()
             })
         }
         if item.disable != nil {
-            entries.append(MenuEntry(title: "Disable", keys: config.keybinds.disableCommand.first?.symbols ?? [], inFooter: false) {
+            entries.append(MenuEntry(title: "Disable", keys: config.keybinds.disableCommand.first?.symbols ?? []) {
                 [unowned self] in disableSelected()
             })
         }
         if let open = item.openInApp {
-            entries.append(MenuEntry(title: open.title, keys: config.keybinds.openInApp.first?.symbols ?? [], inFooter: false) {
+            entries.append(MenuEntry(title: open.title, keys: config.keybinds.openInApp.first?.symbols ?? []) {
                 [unowned self] in
                 overlay = .none
                 dismiss(restoreFocus: false)
@@ -235,13 +237,13 @@ extension LauncherPanel {
             })
         }
         if item.quit != nil, item.isRunning() {
-            entries.append(MenuEntry(title: "Quit", keys: config.keybinds.quit.first?.symbols ?? [], inFooter: false) {
+            entries.append(MenuEntry(title: "Quit", keys: config.keybinds.quit.first?.symbols ?? []) {
                 [unowned self] in control(.quit)
             })
-            entries.append(MenuEntry(title: "Force Quit", keys: config.keybinds.forceQuit.first?.symbols ?? [], inFooter: false) {
+            entries.append(MenuEntry(title: "Force Quit", keys: config.keybinds.forceQuit.first?.symbols ?? []) {
                 [unowned self] in control(.forceQuit)
             })
-            entries.append(MenuEntry(title: "Restart", keys: config.keybinds.restart.first?.symbols ?? [], inFooter: false) {
+            entries.append(MenuEntry(title: "Restart", keys: config.keybinds.restart.first?.symbols ?? []) {
                 [unowned self] in control(.restart)
             })
         }

@@ -33,4 +33,10 @@ import Testing
         #expect(RexAgents.sessions(list: Data(#"{"sessions":[{"session_id":"session:1"}]}"#.utf8)) == ["session:1"])
         #expect(RexAgents.rank("blocked") < RexAgents.rank("working") && RexAgents.rank("working") < RexAgents.rank("idle"))
     }
+
+    @Test func macAppClient() {
+        let clients = Data(#"{"clients":[{"info":{"kind":"cli"}},{"client_id":"mac","info":{"kind":"app","platform":"macos"}}]}"#.utf8)
+        #expect(RexAgents.appClient(clients) == "mac")
+        #expect(RexAgents.appClient(Data()) == nil)
+    }
 }

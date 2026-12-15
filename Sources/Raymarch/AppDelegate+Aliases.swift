@@ -12,7 +12,7 @@ extension AppDelegate {
         }
     }
 
-    private func label(_ target: HotkeyTarget) -> String {
+    func label(_ target: HotkeyTarget) -> String {
         switch target {
         case .app(let name): name
         case .command(let id): commands.first { $0.id == id }?.title ?? id
@@ -37,14 +37,14 @@ extension AppDelegate {
             if !current.isEmpty {
                 return PanelResults([aliasRow("Remove alias of \(name): " + current.joined(separator: ", "), "xmark", target, [])])
             }
-            return PanelResults([PanelItem(title: "Type an alias for \(name)", iconPath: nil, symbol: "tag", keepsOpen: true) {}])
+            return PanelResults([PanelItem(title: "Type an alias for \(name)", symbol: "tag", keepsOpen: true) {}])
         } onClose: { [unowned self] in
             panel.present(appsMode)
         }
     }
 
     private func aliasRow(_ title: String, _ symbol: String, _ target: HotkeyTarget, _ new: [String]) -> PanelItem {
-        PanelItem(title: title, iconPath: nil, symbol: symbol, keepsOpen: true) { [unowned self] in
+        PanelItem(title: title, symbol: symbol, keepsOpen: true) { [unowned self] in
             let message = setAliases(new, for: target)
             panel.present(appsMode, query: new.first ?? "")
             panel.statusText = message
@@ -54,32 +54,24 @@ extension AppDelegate {
     /// Writes the aliases of an item into the config file (none removes them), then reloads. Another
     /// item with one of the same aliases loses it. Returns a message for the footer.
     func setAliases(_ new: [String], for target: HotkeyTarget) -> String {
-        guard let url = configURL, var text = try? String(contentsOf: url, encoding: .utf8) else {
-            return "Couldn't read the config"
-        }
-        for (key, list) in config.appAliases where target != .app(key) && key.lowercased() != targetAppName(target) {
-            let left = ItemAliases.removing(new, from: list)
-            if left.count != list.count { text = ConfigWriter.set(text, table: "aliases.apps", key: key, literal: ItemAliases.literal(left)) }
-        }
-        for (id, list) in config.commandAliases where target != .command(id) {
-            let left = ItemAliases.removing(new, from: list)
-            if left.count != list.count { text = ConfigWriter.set(text, table: "aliases.commands", key: id, literal: ItemAliases.literal(left)) }
-        }
-        switch target {
-        case .app(let name):
-            // Reuse the key as already written, so "safari" and "Safari" don't both end up in the file.
-            let key = config.appAliases.keys.first { $0.lowercased() == name.lowercased() } ?? name
-            text = ConfigWriter.set(text, table: "aliases.apps", key: key, literal: ItemAliases.literal(new))
-        case .command(let id):
-            text = ConfigWriter.set(text, table: "aliases.commands", key: id, literal: ItemAliases.literal(new))
-        }
-        do {
-            _ = try Config.parse(text)
-            try text.write(to: url, atomically: true, encoding: .utf8)
-        } catch {
-            return "Couldn't save: \(error)"
-        }
-        reloadNow()
+        if let error = editConfig({ text in
+            for (key, list) in config.appAliases where target != .app(key) && key.lowercased() != targetAppName(target) {
+                let left = ItemAliases.removing(new, from: list)
+                if left.count != list.count { text = ConfigWriter.set(text, table: "aliases.apps", key: key, literal: ItemAliases.literal(left)) }
+            }
+            for (id, list) in config.commandAliases where target != .command(id) {
+                let left = ItemAliases.removing(new, from: list)
+                if left.count != list.count { text = ConfigWriter.set(text, table: "aliases.commands", key: id, literal: ItemAliases.literal(left)) }
+            }
+            switch target {
+            case .app(let name):
+                // Reuse the key as already written, so "safari" and "Safari" don't both end up in the file.
+                let key = config.appAliases.keys.first { $0.lowercased() == name.lowercased() } ?? name
+                text = ConfigWriter.set(text, table: "aliases.apps", key: key, literal: ItemAliases.literal(new))
+            case .command(let id):
+                text = ConfigWriter.set(text, table: "aliases.commands", key: id, literal: ItemAliases.literal(new))
+            }
+        }) { return error }
         let name = label(target)
         return new.isEmpty ? "Removed aliases of \(name)" : "\(name): " + new.joined(separator: ", ")
     }

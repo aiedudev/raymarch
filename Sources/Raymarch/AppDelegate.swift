@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appHotkeyIndex = [String: KeyCombo](config.appHotkeys.map { ($0.key.lowercased(), $0.value) },
                                         uniquingKeysWith: { first, _ in first })
             catalogStore = nil
+            reminders.combos = reminderCombos
             applyExtensions()
         }
     }
@@ -26,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var configModified: Date?
     /// Watches the config's directory while live_reload is on.
     var configWatcher: DirectoryWatcher?
+    var luaScripts: [String: ScriptCommand] = [:]
+    var luaLoad: Task<Void, Never>?
+
     var hotKey: HotKey?
     var panel: LauncherPanel!
     var apps: [AppEntry] = [] {
@@ -33,7 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     /// Reminder shortcuts per app path, imported from window manager configs plus [apps.shortcuts].
     var appShortcuts: [String: SuggestedShortcut] = [:] {
-        didSet { catalogStore = nil }
+        didSet {
+            catalogStore = nil
+            reminders.combos = reminderCombos
+        }
     }
     private let reminders = ReminderWatcher()
     let colorPicker = ColorPicker()
@@ -83,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         panel.onVisibilityChange = { [weak self] visible in
             guard let self else { return }
-            if visible { reminders.combos = reminderCombos; reminders.start() } else {
+            if visible { reminders.start() } else {
                 reminders.stop()
                 activeExtensions.forEach { $0.panelDidClose() }
                 // Once the close has settled, get the apps list drawn for the next opening.
@@ -96,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         colorPicker.apply(config.colorPicker)
         registerHotKey()
         watchConfig()
+        reloadLua()
         rescan()
         Caffeinate.onChange = { [weak self] in
             guard let self, panel.isVisible else { return }
@@ -125,7 +133,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             raymarch,
             clipboard, SnippetsExtension(host: extensionHost), symbols, CalculatorExtension(host: extensionHost), NaturalCalcExtension(host: extensionHost), BrewExtension(host: extensionHost), ScreenshotExtension(host: extensionHost) { [unowned self] in NSColor(config.appearance.accent) },
             dictionary,
-            KeePassXCExtension(host: extensionHost), SpotifyExtension(),
+            KeePassXCExtension(host: extensionHost),
+            SpotifyExtension(host: extensionHost, settings: { [unowned self] in config.extensions["ai"] },
+                             dismiss: { [unowned self] in panel.dismiss() }),
             pdf, FilesExtension(host: extensionHost) { [unowned self] in pdf.open($0) },
             RexExtension(host: extensionHost), TaildropExtension(host: extensionHost),
             AirDropExtension(host: extensionHost), HerdrExtension(host: extensionHost), TranscribeExtension(host: extensionHost),
@@ -154,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Kept by name for --bench and --clipboard.
     lazy var clipboard = ClipboardExtension(host: extensionHost)
     lazy var symbols = SymbolsExtension(host: extensionHost)
-    /// Kept by name for --dictionary and --reverse.
+    /// Kept by name for --dictionary and --synonyms.
     lazy var dictionary = DictionaryExtension(host: extensionHost) { [unowned self] in panel.isVisible }
     /// Kept by name: the files extension opens PDFs through it.
     private lazy var pdf = PDFExtension(host: extensionHost)
@@ -163,7 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     })
     lazy var diskEjector = DiskEjectorController(host: extensionHost)
     lazy var scriptCommands = ScriptCommands(host: extensionHost, current: { [unowned self] id in
-        config.disabledCommands.contains(ScriptCommand.prefix + id) ? nil : config.scripts[id]
+        config.disabledCommands.contains(ScriptCommand.commandID(id)) ? nil : (config.scripts[id] ?? luaScripts[id])
     }, dismiss: { [unowned self] in
         if panel.isVisible { panel.dismiss() }
     }, paste: { [unowned self] in
@@ -186,9 +196,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             symbol: { [unowned self] id, fallback in config.commandSymbols[id] ?? fallback },
             iconPoints: { [unowned self] in LauncherPanel.iconPoints(config) },
             warming: { [unowned self] in warming },
-            catalog: { [unowned self] in let c = catalog(at: Date()); return (c.keys, c.names) },
+            catalog: { [unowned self] in let c = catalog(at: Date()); return (c.keys, c.names, c.descriptions) },
             uses: { [unowned self] in usage.count($0) },
             catalogRows: { [unowned self] keys, limit in catalogRows(keys, limit: limit) },
+            clearSecrets: { [unowned self] in
+                guard let panel, panel.mode.name.hasPrefix("passwords") else { return }
+                panel.clearSensitiveState(replacingWith: appsMode)
+            },
             appearance: { [unowned self] in config.appearance })
     }()
     var activeExtensions: [LauncherExtension] = []
@@ -199,4 +213,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var rootFound: [Int] = []
     var rootExtra: Set<Int> = []
     var badgePaths: [String: String?] = [:]
+}
+
+extension AppDelegate {
+    /// Validate before replacing the config. Return an error for the footer on failure.
+    func editConfig(_ edit: (inout String) -> Void) -> String? {
+        guard let url = configURL, var text = try? String(contentsOf: url, encoding: .utf8) else {
+            return "Couldn't read the config"
+        }
+        edit(&text)
+        do {
+            _ = try Config.parse(text)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            return "Couldn't save: \(error)"
+        }
+        reloadNow()
+        return nil
+    }
 }
