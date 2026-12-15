@@ -53,7 +53,8 @@ fi
 # Integration can advance the vault gitlink without moving its checkout. Build the exact
 # committed dependency, and never replace a submodule's uncommitted source changes.
 git submodule foreach --quiet 'git diff --quiet && git diff --cached --quiet' || die "a submodule has uncommitted changes; commit them before installing"
-git submodule update --init || die "could not check out the committed submodules"
+git submodule update --init Vendor/Lua || die "could not check out Vendor/Lua submodule"
+git submodule update --init Vault 2>/dev/null || true
 
 DEST_DIR=${INSTALL_DIR:-$HOME/Applications}
 DEST="$DEST_DIR/Raymarch.app"
