@@ -54,7 +54,7 @@ final class ScreenshotExtension: LauncherExtension {
         [Command(id: "screen") { [unowned self] in screen() },
          Command(id: "area") { [unowned self] in area() },
          Command(id: "ocr") { [unowned self] in ocr() },
-         Command(id: "gallery") { [unowned self] in openHistory() }]
+         Command(id: "gallery", keepsOpen: true) { [unowned self] in openHistory() }]
     }
 
     private static var asked = false

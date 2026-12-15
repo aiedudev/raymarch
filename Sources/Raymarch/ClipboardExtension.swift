@@ -33,7 +33,7 @@ final class ClipboardExtension: LauncherExtension {
     func disable() { stopTyping(); monitor.apply(nil) }
 
     var commands: [Command] {
-        [Command(id: "history") { [unowned self] in
+        [Command(id: "history", keepsOpen: true) { [unowned self] in
             monitor.retryPersistenceIfNeeded()
             host.present(mode, "")
          },

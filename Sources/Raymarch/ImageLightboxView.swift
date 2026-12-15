@@ -74,6 +74,10 @@ final class ImageLightboxWindow: NSObject, NSWindowDelegate {
         current?.close(restoreParent: true)
     }
 
+    static func dismissAll() {
+        current?.close(restoreParent: false)
+    }
+
     private init(
         items: [LightboxItem],
         initialIndex: Int,

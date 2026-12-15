@@ -81,6 +81,10 @@ extension AppDelegate {
     }
 
     func toggle(_ mode: @autoclosure () -> PanelMode, named name: String, query: @autoclosure () -> String = "") {
+        if ImageLightboxWindow.isOpen && panel.mode.name == name {
+            ImageLightboxWindow.dismissAll()
+            return
+        }
         if panel.lostFocus { panel.refocus(); return }
         if panel.isVisible && panel.mode.name == name { panel.dismiss(); return }
         if reloadConfig() { applyConfig() }
