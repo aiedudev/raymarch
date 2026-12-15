@@ -399,6 +399,7 @@ extension Config {
     enabled = true
     save_path = "~/Pictures/Screenshots"   # folder to save screenshots to; empty = clipboard only
     placeholder = "search screenshots"
+    sound = true                           # play a confirmation sound after capturing a screenshot or OCR text
 
     # KeePassXC: keepassxc:search lists a KeePassXC database's entries; Enter pastes the password.
     # Needs keepassxc-cli (brew install --cask keepassxc). The master password is asked for once and

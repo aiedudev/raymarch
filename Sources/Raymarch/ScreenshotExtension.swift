@@ -17,6 +17,8 @@ final class ScreenshotExtension: LauncherExtension {
     private let accent: () -> NSColor
     private var savePath = ""
     private var placeholder = "search screenshots"
+    private var soundEnabled = true
+    private var captureSound: NSSound?
 
     private var entries: [ScreenshotEntry] = []
     private var thumbs: [String: NSImage] = [:]
@@ -39,6 +41,7 @@ final class ScreenshotExtension: LauncherExtension {
     func apply(_ s: ExtensionSettings) throws {
         savePath = try s.path("save_path")
         placeholder = try s.string("placeholder")
+        soundEnabled = try s.bool("sound")
     }
 
     func disable() {
@@ -90,8 +93,10 @@ final class ScreenshotExtension: LauncherExtension {
                     Self.afterSavedCapture(file, owner: self)
                 }
             } else {
-                // -c: to the clipboard; -x: no sound.
-                shoot(["-c", "-x"]) {}
+                // -c: to the clipboard; -x: no stock shutter sound (we play our own).
+                shoot(["-c", "-x"]) { [weak self] in
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.playCaptureSound() } }
+                }
             }
         }
     }
@@ -107,7 +112,9 @@ final class ScreenshotExtension: LauncherExtension {
                     Self.afterSavedCapture(file, owner: self)
                 }
             } else {
-                shoot(["-c", "-x", "-R", rect]) {}
+                shoot(["-c", "-x", "-R", rect]) { [weak self] in
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.playCaptureSound() } }
+                }
             }
         }
     }
@@ -145,6 +152,7 @@ final class ScreenshotExtension: LauncherExtension {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 owner?.writeImageToPasteboard(png)
+                owner?.playCaptureSound()
                 owner?.indexSingleCapture(file)
             }
         }
@@ -516,6 +524,23 @@ final class ScreenshotExtension: LauncherExtension {
         guard !text.isEmpty else { NSSound.beep(); return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        playCaptureSound()
+    }
+
+    private func playCaptureSound() {
+        guard soundEnabled else { return }
+        if captureSound == nil {
+            let url = Bundle.main.url(forResource: "screenshot-capture", withExtension: "wav")
+                ?? URL(fileURLWithPath: #filePath)
+                    .deletingLastPathComponent()
+                    .deletingLastPathComponent()
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("assets/screenshot-capture.wav")
+            captureSound = NSSound(contentsOf: url, byReference: true)
+        }
+        guard let sound = captureSound else { return }
+        sound.stop()
+        sound.play()
     }
 
     /// The recognized lines in reading order; nil when there is no image (the capture was cancelled).
