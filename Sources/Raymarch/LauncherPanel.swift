@@ -198,6 +198,8 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
     let actionsMenuView = FlippedView()
     var menuRows: [MenuRow] = []
     var statusClear: DispatchWorkItem?
+    var refocusTask: Task<Void, Never>?
+    var activateTask: Task<Void, Never>?
 
     struct MenuEntry {
         let title: String

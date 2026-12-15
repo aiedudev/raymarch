@@ -118,7 +118,14 @@ extension AppDelegate {
 
     /// Rescans only when something the index depends on may have changed.
     func rescanIfNeeded() {
-        if appsDirty || Date().timeIntervalSince(lastScan) > 600 || currentImportStamps() != importStamps { rescan() }
+        let now = Date()
+        if appsDirty || now.timeIntervalSince(lastScan) > 600 {
+            rescan()
+            return
+        }
+        guard !config.shortcutImports.isEmpty, now.timeIntervalSince(lastStampCheck) > 2 else { return }
+        lastStampCheck = now
+        if currentImportStamps() != importStamps { rescan() }
     }
 
     private func currentImportStamps() -> [Date?] {

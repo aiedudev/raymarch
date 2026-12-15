@@ -22,6 +22,10 @@ extension LauncherPanel {
     /// Shows the panel in `mode`, starting with `query` typed (and selected, so typing replaces it).
     /// `selectQuery` false leaves the caret after a prefilled query instead, e.g. "brew install ".
     func present(_ mode: PanelMode, query: String = "", selectQuery: Bool = true) {
+        refocusTask?.cancel()
+        refocusTask = nil
+        activateTask?.cancel()
+        activateTask = nil
         if isVisible { self.mode.onLeave?() }
         self.mode = mode
         chooseInput()
@@ -61,9 +65,14 @@ extension LauncherPanel {
         // Accessibility makes Raymarch frontmost when plain activation is refused.
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
-            if AXIsProcessTrusted() {
-                let me = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
-                AXUIElementSetAttributeValue(me, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            if !NSApp.isActive && AXIsProcessTrusted() {
+                let myPID = ProcessInfo.processInfo.processIdentifier
+                activateTask = Task.detached(priority: .userInitiated) {
+                    guard !Task.isCancelled else { return }
+                    let me = AXUIElementCreateApplication(myPID)
+                    AXUIElementSetMessagingTimeout(me, 0.15)
+                    AXUIElementSetAttributeValue(me, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                }
             }
         }
         if let editor = customView as? SnippetEditorView {
@@ -96,6 +105,8 @@ extension LauncherPanel {
     /// Closes the panel. `restoreFocus` hands keyboard focus back to the app that was in front, so typing
     /// (or dictation) continues there; pass false when focus is deliberately moving elsewhere.
     func dismiss(restoreFocus: Bool = true) {
+        activateTask?.cancel()
+        activateTask = nil
         let wasVisible = isVisible
         if wasVisible && mode.name == "apps" { keptQuery = query }
         if wasVisible { mode.onLeave?(); onVisibilityChange(false); watchApps(false) }
@@ -109,27 +120,35 @@ extension LauncherPanel {
         previousApp = nil
     }
 
-    /// Re-activates the app and makes its focused window key again. The panel made Raymarch the active
-    /// app; Accessibility is what reliably gives the window key status back, with plain activation as
-    /// the fallback.
+    /// Re-activates the app and makes its focused window key again without stalling the main thread.
+    /// Runs slow Accessibility IPC off-main after a tiny debounce so rapid ⌘Space toggles cancel cleanly.
     private func refocus(_ app: NSRunningApplication) {
-        DispatchQueue.main.async { [weak self] in
-            // The panel reopened (e.g. switching modes) or the app quit: leave focus alone.
-            guard self?.isVisible != true, !app.isTerminated else { return }
+        refocusTask?.cancel()
+        let pid = app.processIdentifier
+        let trusted = AXIsProcessTrusted()
+        refocusTask = Task { @MainActor [weak self] in
+            // Let rapid toggles cancel before handing focus away or touching Accessibility IPC.
+            try? await Task.sleep(for: .milliseconds(25))
+            guard !Task.isCancelled, self?.isVisible != true, !app.isTerminated else { return }
             app.activate(options: [])
-            guard AXIsProcessTrusted() else { return }
-            let ax = AXUIElementCreateApplication(app.processIdentifier)
-            // An app that does not answer holds each call until the time limit, 6 s by default, and the
-            // launcher with it.
-            AXUIElementSetMessagingTimeout(ax, 0.5)
-            AXUIElementSetAttributeValue(ax, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-            var window: CFTypeRef?
-            if AXUIElementCopyAttributeValue(ax, kAXFocusedWindowAttribute as CFString, &window) == .success,
-               let window, CFGetTypeID(window) == AXUIElementGetTypeID() {
-                let w = window as! AXUIElement
-                AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
-                AXUIElementPerformAction(w, kAXRaiseAction as CFString)
-            }
+            guard trusted else { return }
+            await Task.detached(priority: .userInitiated) {
+                guard !Task.isCancelled else { return }
+                let ax = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(ax, 0.15)
+                AXUIElementSetAttributeValue(ax, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                guard !Task.isCancelled else { return }
+                var window: CFTypeRef?
+                if AXUIElementCopyAttributeValue(ax, kAXFocusedWindowAttribute as CFString, &window) == .success,
+                   let window, CFGetTypeID(window) == AXUIElementGetTypeID(), !Task.isCancelled {
+                    let w = window as! AXUIElement
+                    AXUIElementSetMessagingTimeout(w, 0.15)
+                    AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+                    if !Task.isCancelled {
+                        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+                    }
+                }
+            }.value
         }
     }
 

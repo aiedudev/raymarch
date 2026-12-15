@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// shortcut import file, or the index getting old. Opening the launcher otherwise does no scanning.
     var appsDirty = true
     var lastScan = Date.distantPast
+    var lastStampCheck = Date.distantPast
     var appWatcher: DirectoryWatcher?
     /// Modification dates of the shortcut import files as of the last scan.
     var importStamps: [Date?] = []
