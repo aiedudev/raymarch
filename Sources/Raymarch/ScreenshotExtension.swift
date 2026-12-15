@@ -23,6 +23,7 @@ final class ScreenshotExtension: LauncherExtension {
 
     private var entries: [ScreenshotEntry] = []
     private var lastDirMtime: Date?
+    private var lastMtimeCheck = Date.distantPast
     private var reloadTask: Task<Void, Never>?
     private var thumbs: [String: NSImage] = [:]
     private var pendingThumbs: Set<String> = []
@@ -341,6 +342,11 @@ final class ScreenshotExtension: LauncherExtension {
             lastDirMtime = nil
             return
         }
+        let now = Date()
+        if !force && !entries.isEmpty && now.timeIntervalSince(lastMtimeCheck) < 1.5 {
+            return
+        }
+        lastMtimeCheck = now
         let prevMtime = lastDirMtime
         let hadEntries = !entries.isEmpty
         reloadTask?.cancel()

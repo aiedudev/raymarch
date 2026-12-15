@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var appsDirty = true
     var lastScan = Date.distantPast
     var lastStampCheck = Date.distantPast
+    var lastConfigCheck = Date.distantPast
     var appWatcher: DirectoryWatcher?
     /// Modification dates of the shortcut import files as of the last scan.
     var importStamps: [Date?] = []

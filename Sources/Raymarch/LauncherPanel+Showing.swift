@@ -127,8 +127,8 @@ extension LauncherPanel {
         let pid = app.processIdentifier
         let trusted = AXIsProcessTrusted()
         refocusTask = Task { @MainActor [weak self] in
-            // Let rapid toggles cancel before handing focus away or touching Accessibility IPC.
-            try? await Task.sleep(for: .milliseconds(25))
+            // Let rapid toggles cancel before handing focus away or touching WindowServer / Accessibility IPC.
+            try? await Task.sleep(for: .milliseconds(80))
             guard !Task.isCancelled, self?.isVisible != true, !app.isTerminated else { return }
             app.activate(options: [])
             guard trusted else { return }

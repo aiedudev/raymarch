@@ -87,17 +87,19 @@ extension AppDelegate {
         }
         if panel.lostFocus { panel.refocus(); return }
         if panel.isVisible && panel.mode.name == name { panel.dismiss(); return }
-        if reloadConfig() { applyConfig() }
+        if reloadConfig(force: false) { applyConfig() }
         if name == "apps" { rescanIfNeeded() }
         panel.present(mode(), query: query())
     }
 
     /// Reloads the config if the file changed; returns whether it did.
     @discardableResult
-    func reloadConfig() -> Bool {
+    func reloadConfig(force: Bool = true) -> Bool {
         do {
-            // Reopening normally needs just one stat. Resolve the config location and
-            // create the defaults only on first use or if the file disappeared.
+            // Reopening normally needs just one stat; throttle during rapid toggle spam.
+            let now = Date()
+            if !force, configURL != nil, now.timeIntervalSince(lastConfigCheck) < 1.0 { return false }
+            lastConfigCheck = now
             if let configURL, let attributes = try? FileManager.default.attributesOfItem(atPath: configURL.path),
                attributes[.modificationDate] as? Date == configModified { return false }
             let url = try ConfigLocation.ensureExists()
