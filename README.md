@@ -1,14 +1,12 @@
 # Raymarch
 
-Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/raymarch) (`prod` branch): Raycast lite, declarative TOML config, native Swift/AppKit, no Electron, no accounts, **zero AI**.
-
-> **Zero AI:** All AI features from upstream (`ai:ask`, `ai:self_modify`, `ai:close_self_modify`, `ai:pick_agent`, `spotify:ai`, `[extensions.semantic]`, `[extensions.rex]`, `[extensions.herdr]`, and `[extensions.transcribe]`) have been completely removed in this fork.
+Personal fork of [sylvanfranklin/raymarch](https://github.com/sylvanfranklin/raymarch) (`prod` branch) — Raycast lite, declarative TOML config, native Swift/AppKit, no Electron, no accounts.
 
 ![Apps and commands](docs/screenshots/apps.png)
 
-## Fork Additions
+## Fork Changes
 
-- **Zero AI:** All LLM chat, semantic embeddings, self-modify agents, Rex/Herdr agent managers, Spotify AI, and Parakeet ML dictation code and submodules are removed.
+- **AI features removed:** Removed upstream AI extensions (`ai:ask`, `ai:self_modify`, `spotify:ai`, `semantic`, `rex`, `herdr`, and `transcribe`).
 - **Snippets (`[extensions.snippets]`):** Text snippets with an in-panel two-column GUI editor, `~/.config/raymarch/snippets.toml` with live reload, global keyword auto-expansion, and dynamic placeholders (`{date}`, `{date format="..."}`, `{date offset="+1d"}`, `{time}`, `{datetime}`, `{day}`, `{iso}`, `{uuid}`, `{clipboard}`, `{cursor}`, `{snippet name="..."}`).
 - **Timed, Lid-Closed, & Lock-Screen Caffeinate:**
   - `macos:caffeinate_for` — presets or custom durations (`25m`, `1h30m`, `1:30`, `until 5pm`) with a live menu bar countdown.
