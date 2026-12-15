@@ -381,9 +381,9 @@ final class ScreenshotExtension: LauncherExtension {
                         },
                         PanelAction(title: "Clear OCR Cache") { [unowned self] in clearOCRCache() },
                     ],
-                    onQuickPreview: { [unowned self] in openImagePreview(entry) }
+                    onQuickPreview: { [unowned self] in openImagePreview(found, index: i) }
                 ) { [unowned self] in
-                    openImagePreview(entry)
+                    openImagePreview(found, index: i)
                 }
             }
         }, onClose: { [unowned self] in
@@ -392,15 +392,21 @@ final class ScreenshotExtension: LauncherExtension {
         }, showsDetail: true)
     }
 
-    private func openImagePreview(_ entry: ScreenshotEntry) {
-        let baseTitle = entry.url.deletingPathExtension().lastPathComponent
-        let dims = dimensions(for: entry).map { " · \($0)" } ?? ""
+    private func openImagePreview(_ entries: [ScreenshotEntry], index: Int) {
+        let items = entries.map { entry in
+            let baseTitle = entry.url.deletingPathExtension().lastPathComponent
+            let dims = dimensions(for: entry).map { " · \($0)" } ?? ""
+            return LightboxItem(
+                title: "\(baseTitle)\(dims)",
+                url: entry.url,
+                decrypt: nil,
+                onCopy: { [unowned self] in copyScreenshot(entry) }
+            )
+        }
         ImageLightboxWindow.show(
-            title: "\(baseTitle)\(dims)",
-            url: entry.url,
-            decrypt: nil,
-            appearance: host.appearance(),
-            onCopy: { [unowned self] in copyScreenshot(entry) }
+            items: items,
+            initialIndex: index,
+            appearance: host.appearance()
         )
     }
 

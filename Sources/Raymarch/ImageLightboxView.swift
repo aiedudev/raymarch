@@ -1,9 +1,25 @@
 import AppKit
 import RaymarchCore
 
+/// An item displayed in `ImageLightboxWindow`.
+struct LightboxItem {
+    let title: String
+    let url: URL
+    let decrypt: (@Sendable (Data) -> Data?)?
+    let onCopy: () -> Void
+
+    init(title: String, url: URL, decrypt: (@Sendable (Data) -> Data?)? = nil, onCopy: @escaping () -> Void) {
+        self.title = title
+        self.url = url
+        self.decrypt = decrypt
+        self.onCopy = onCopy
+    }
+}
+
 /// Floating Quick Look-style zoomable image preview window for `screenshot:gallery` (Enter) and
-/// `clipboard:history` (`Ctrl+Enter`). Expands freely beyond the launcher window up to 92% of the
-/// active screen and dynamically resizes as you zoom (`+`/`-`/`0`/`f`).
+/// `clipboard:history` (`Ctrl+Enter`). Hides the launcher window while open (restoring it on close),
+/// expands up to 92% of the active screen, supports `↑`/`↓` or `Ctrl+K`/`Ctrl+J` navigation when
+/// opened from a gallery list, and dynamically resizes as you zoom (`+`/`-`/`0`).
 @MainActor
 final class ImageLightboxWindow: NSObject, NSWindowDelegate {
     private static var current: ImageLightboxWindow?
@@ -12,6 +28,7 @@ final class ImageLightboxWindow: NSObject, NSWindowDelegate {
     private let panel: LightboxPanel
     private let view: ImageLightboxView
     private weak var returnWindow: NSWindow?
+    private var parentWasVisible = false
     private var keyMonitor: Any?
 
     static func show(
@@ -21,17 +38,33 @@ final class ImageLightboxWindow: NSObject, NSWindowDelegate {
         appearance: Config.Appearance,
         onCopy: @escaping () -> Void
     ) {
+        show(
+            items: [LightboxItem(title: title, url: url, decrypt: decrypt, onCopy: onCopy)],
+            initialIndex: 0,
+            appearance: appearance
+        )
+    }
+
+    static func show(
+        items: [LightboxItem],
+        initialIndex: Int,
+        appearance: Config.Appearance
+    ) {
+        guard !items.isEmpty else { return }
+        let clampedIndex = min(max(0, initialIndex), items.count - 1)
+        let prevParent = current?.returnWindow
+        let prevWasVisible = current?.parentWasVisible ?? false
         current?.close(restoreParent: false)
-        let parent = NSApp.keyWindow
+        let parent = prevParent ?? NSApp.keyWindow
+        let wasVisible = prevParent != nil ? prevWasVisible : (parent?.isVisible ?? false)
         let screen = parent?.screen ?? NSScreen.main ?? NSScreen.screens.first
         let instance = ImageLightboxWindow(
-            title: title,
-            url: url,
-            decrypt: decrypt,
+            items: items,
+            initialIndex: clampedIndex,
             appearance: appearance,
             screen: screen,
             returnWindow: parent,
-            onCopy: onCopy
+            parentWasVisible: wasVisible
         )
         current = instance
         instance.present()
@@ -42,15 +75,15 @@ final class ImageLightboxWindow: NSObject, NSWindowDelegate {
     }
 
     private init(
-        title: String,
-        url: URL,
-        decrypt: (@Sendable (Data) -> Data?)?,
+        items: [LightboxItem],
+        initialIndex: Int,
         appearance: Config.Appearance,
         screen: NSScreen?,
         returnWindow: NSWindow?,
-        onCopy: @escaping () -> Void
+        parentWasVisible: Bool
     ) {
         self.returnWindow = returnWindow
+        self.parentWasVisible = parentWasVisible
         let font = NSFont.systemFont(ofSize: appearance.fontSize)
         let initialSize = NSSize(width: 720, height: 480)
         let frame = Self.centeredFrame(size: initialSize, on: screen)
@@ -70,25 +103,24 @@ final class ImageLightboxWindow: NSObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
 
         var closeAction: (() -> Void)?
-        var copyAndDismissAction: (() -> Void)?
+        var copyAndDismissAction: ((LightboxItem) -> Void)?
         var resizeAction: ((NSSize) -> Void)?
         view = ImageLightboxView(
-            title: title,
-            url: url,
-            decrypt: decrypt,
+            items: items,
+            initialIndex: initialIndex,
             appearance: appearance,
             font: font,
             screenSize: { screen?.visibleFrame.size ?? NSSize(width: 1440, height: 900) },
             onResizeWindow: { size in resizeAction?(size) },
-            onCopy: { copyAndDismissAction?() },
+            onCopy: { item in copyAndDismissAction?(item) },
             onClose: { closeAction?() }
         )
 
         super.init()
 
         closeAction = { [weak self] in self?.close(restoreParent: true) }
-        copyAndDismissAction = { [weak self] in
-            onCopy()
+        copyAndDismissAction = { [weak self] item in
+            item.onCopy()
             guard let self else { return }
             let parent = self.returnWindow as? LauncherPanel
             self.close(restoreParent: false)
@@ -107,6 +139,7 @@ final class ImageLightboxWindow: NSObject, NSWindowDelegate {
 
     private func present() {
         NSApp.activate(ignoringOtherApps: true)
+        returnWindow?.orderOut(nil)
         panel.makeKeyAndOrderFront(nil)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isKeyWindow else { return event }
@@ -122,8 +155,10 @@ final class ImageLightboxWindow: NSObject, NSWindowDelegate {
         panel.delegate = nil
         panel.orderOut(nil)
         if Self.current === self { Self.current = nil }
-        if restoreParent, let parent = returnWindow, parent.isVisible {
+        if restoreParent, parentWasVisible, let parent = returnWindow {
             parent.makeKeyAndOrderFront(nil)
+        } else if !restoreParent, let launcher = returnWindow as? LauncherPanel {
+            launcher.dismiss(restoreFocus: false)
         }
     }
 
@@ -154,10 +189,12 @@ private final class LightboxPanel: NSPanel {
 @MainActor
 final class ImageLightboxView: NSView {
     private let theme: Config.Appearance
-    private let titleText: String
+    private let items: [LightboxItem]
+    private var currentIndex: Int
+    private var loadGeneration: Int = 0
     private let screenSize: () -> NSSize
     private let onResizeWindow: (NSSize) -> Void
-    private let onCopy: () -> Void
+    private let onCopy: (LightboxItem) -> Void
     private let onClose: () -> Void
 
     private let headerBar = NSView()
@@ -169,7 +206,7 @@ final class ImageLightboxView: NSView {
     private let imageView = NSImageView()
     private let footerDivider = NSView()
     private let footerBar = NSView()
-    private let hintLabel = NSTextField(labelWithString: "+ / - Zoom   ·   0 Actual Size   ·   f Fit   ·   ⌘C Copy   ·   Esc Close")
+    private let hintLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
 
     private var loadedImage: NSImage?
@@ -184,25 +221,25 @@ final class ImageLightboxView: NSView {
     private static let zoomStep: CGFloat = 0.10
 
     init(
-        title: String,
-        url: URL,
-        decrypt: (@Sendable (Data) -> Data?)? = nil,
+        items: [LightboxItem],
+        initialIndex: Int,
         appearance: Config.Appearance,
         font: NSFont,
         screenSize: @escaping () -> NSSize,
         onResizeWindow: @escaping (NSSize) -> Void,
-        onCopy: @escaping () -> Void,
+        onCopy: @escaping (LightboxItem) -> Void,
         onClose: @escaping () -> Void
     ) {
         self.theme = appearance
-        self.titleText = title
+        self.items = items
+        self.currentIndex = initialIndex
         self.screenSize = screenSize
         self.onResizeWindow = onResizeWindow
         self.onCopy = onCopy
         self.onClose = onClose
         super.init(frame: .zero)
         buildUI(font: font)
-        loadImage(from: url, decrypt: decrypt)
+        showCurrentItem()
     }
 
     @available(*, unavailable)
@@ -229,7 +266,7 @@ final class ImageLightboxView: NSView {
         footerDivider.layer?.backgroundColor = border.cgColor
         footerBar.wantsLayer = true
 
-        titleLabel.stringValue = titleText
+        titleLabel.stringValue = ""
         titleLabel.font = NSFont(descriptor: font.fontDescriptor, size: theme.fontSize * 0.9) ?? font
         titleLabel.textColor = fg
         titleLabel.lineBreakMode = .byTruncatingMiddle
@@ -238,6 +275,9 @@ final class ImageLightboxView: NSView {
         zoomLabel.textColor = dim
         zoomLabel.alignment = .right
 
+        hintLabel.stringValue = items.count > 1
+            ? "↑ / ↓ or ⌃K / ⌃J Browse   ·   + / - Zoom   ·   0 Reset   ·   ⌘C Copy   ·   Esc Close"
+            : "+ / - Zoom   ·   0 Reset   ·   ⌘C Copy   ·   Esc Close"
         hintLabel.font = NSFont(descriptor: font.fontDescriptor, size: theme.fontSize * 0.78) ?? font
         hintLabel.textColor = dim
 
@@ -263,7 +303,26 @@ final class ImageLightboxView: NSView {
         [headerBar, headerDivider, scrollView, footerDivider, footerBar].forEach(addSubview)
     }
 
-    private func loadImage(from url: URL, decrypt: (@Sendable (Data) -> Data?)?) {
+    private func showCurrentItem() {
+        let item = items[currentIndex]
+        if items.count > 1 {
+            titleLabel.stringValue = "\(currentIndex + 1)/\(items.count) · \(item.title)"
+        } else {
+            titleLabel.stringValue = item.title
+        }
+        zoomScale = nil
+        loadGeneration += 1
+        let gen = loadGeneration
+        loadImage(from: item.url, decrypt: item.decrypt, generation: gen)
+    }
+
+    private func stepItem(_ delta: Int) {
+        guard items.count > 1 else { return }
+        currentIndex = (currentIndex + delta + items.count) % items.count
+        showCurrentItem()
+    }
+
+    private func loadImage(from url: URL, decrypt: (@Sendable (Data) -> Data?)?, generation: Int) {
         Task.detached(priority: .userInitiated) {
             guard let raw = try? Data(contentsOf: url) else { return }
             let data = decrypt?(raw) ?? raw
@@ -271,7 +330,7 @@ final class ImageLightboxView: NSView {
             let image = NSImage(size: NSSize(width: rep.pixelsWide, height: rep.pixelsHigh))
             image.addRepresentation(rep)
             await MainActor.run { [weak self] in
-                guard let self else { return }
+                guard let self, self.loadGeneration == generation else { return }
                 self.loadedImage = image
                 self.imageView.image = image
                 self.applyZoomAndResizeWindow()
@@ -391,13 +450,6 @@ final class ImageLightboxView: NSView {
     }
 
     private func resetActualSize() {
-        guard let image = loadedImage else { return }
-        let actual = actualPointSize(for: image)
-        zoomScale = min(1.0, maxFitScale(for: actual))
-        applyZoomAndResizeWindow()
-    }
-
-    private func resetFit() {
         zoomScale = nil
         applyZoomAndResizeWindow()
     }
@@ -441,9 +493,9 @@ final class ImageLightboxView: NSView {
             onClose()
             return true
         }
-        // Cmd+C copies the image and closes the preview + launcher so you can paste immediately
+        // Cmd+C copies the current image and closes the preview + launcher so you can paste immediately
         if mods == .command && chars.lowercased() == "c" {
-            onCopy()
+            onCopy(items[currentIndex])
             return true
         }
         // + / = (plain, Shift, Cmd, or numpad +) zooms in by 10%
@@ -456,15 +508,21 @@ final class ImageLightboxView: NSView {
             zoom(delta: -Self.zoomStep)
             return true
         }
-        // 0 (plain, Cmd, or numpad 0) resets to 100% actual size
+        // 0 (plain, Cmd, or numpad 0) resets zoom to fit / actual size
         if chars == "0" || code == 29 || code == 82 {
             resetActualSize()
             return true
         }
-        // f fits back to screen
-        if mods.isEmpty && chars.lowercased() == "f" {
-            resetFit()
-            return true
+        // Up / Down or Ctrl+K / Ctrl+J browse through gallery screenshots when multiple items are available
+        if items.count > 1 {
+            if code == 126 || (mods == .control && code == KeyCombo.keyCodes["k"]) {
+                stepItem(-1)
+                return true
+            }
+            if code == 125 || (mods == .control && code == KeyCombo.keyCodes["j"]) {
+                stepItem(1)
+                return true
+            }
         }
         // Arrow keys / Ctrl+hjkl pan when zoomed larger than screen
         let step: CGFloat = 56
